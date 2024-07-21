@@ -19,18 +19,16 @@ enum NatureConstants {
  + with known: [position, velocity, acceleration]
  + the first 3 spline coefficients are identical with first 3 values of x0
  + remaining 3 spline coefficients are stored in the upper array elements x0[3..6]
+ + dt contains the powers of dt: dt[0]=dt^0, dt[1]=dt^1, ..., dt[5]=dt^5
  +/
-void makespline(ref real[6] x0, ref real[3] x1, real dt) {
-	real dt2 = dt *dt;
-	real dt3 = dt2*dt;
-	real dt4 = dt3*dt;
-	real dt5 = dt4*dt;
+void makespline(ref real[6] x0, ref real[3] x1, real[6] dt) {
 	x0[3..6] = [
-		 -((-(20*x1[0])+20*x0[0]+ 8*dt*x1[1]+12*dt*x0[1]-  x1[2]*dt2+3*x0[2]*dt2)/(2*dt3)),
-		(-   (30*x1[0])+30*x0[0]+14*dt*x1[1]+16*dt*x0[1]-2*x1[2]*dt2+3*x0[2]*dt2)/(2*dt4),
-		 -((-(12*x1[0])+12*x0[0]+ 6*dt*x1[1]+ 6*dt*x0[1]-  x1[2]*dt2+  x0[2]*dt2)/(2*dt5))
+		 -((-(20*x1[0])+20*x0[0]+ 8*dt[1]*x1[1]+12*dt[1]*x0[1]-  x1[2]*dt[2]+3*x0[2]*dt[2])/(2*dt[3])),
+		   (-(30*x1[0])+30*x0[0]+14*dt[1]*x1[1]+16*dt[1]*x0[1]-2*x1[2]*dt[2]+3*x0[2]*dt[2])/(2*dt[4]),
+		 -((-(12*x1[0])+12*x0[0]+ 6*dt[1]*x1[1]+ 6*dt[1]*x0[1]-  x1[2]*dt[2]+  x0[2]*dt[2])/(2*dt[5]))
 	];
 }
+
 /+ interpolate the given spline at time dt 
  +/
 real[3] interpolate(real[6] spline, real dt) {
@@ -88,14 +86,49 @@ long trajecotry_index_lookup(TrajectorySupport[] trajectory, real t) {
 	auto pb = &trajectory[idx_b];
 
 	if (pa.x[3] is real.init) { // need to calculate spline coefficients
-		real dt = pb.t-pa.t;
-		makespline(pa.x,   pb.x[0..3],   dt);
-		makespline(pa.y,   pb.y[0..3],   dt);
+		// compute powers of dt;
+		real[6] dt = void;
+		dt[0]=1;
+		dt[1]=pb.t-pa.t;
+		dt[2]=dt[1]*dt[1];
+		dt[3]=dt[2]*dt[1];
+		dt[4]=dt[2]*dt[2];
+		dt[5]=dt[4]*dt[1];
+		makespline(pa.x,   pb.x  [0..3], dt);
+		makespline(pa.y,   pb.y  [0..3], dt);
 		makespline(pa.tau, pb.tau[0..3], dt);
 	}
 	return idx_a;	
 }
+double t_ret(ref TrajectorySupport[] trajecotry, ref real[] x, ref real t, double eps = 5e-12) 
+{
+	real t_ret_min;
+	real t_ret_max;
+	return 0;
+}
+struct relativistic_motion_params {
+	real m1,m2; // masses
+	real q1,q2; // charges
+	TrajectorySupport[]  *traj1;
+	TrajectorySupport[]  *traj2;
+}
+extern(C) int ode_relativistic_motion(double t, double* ys, double* dydts, void* params)
+{
 
+	with(cast(relativistic_motion_params*)params) {
+		if (traj1.length == 0) {
+
+		}
+	}
+	return 0;
+}
+TrajectorySupport[] integrate_eqs_of_motion(ode)(TrajectoryParameters tps, ode eqs_of_motion) 
+{
+	import gsl_import;
+	TrajectorySupport[] trajectory;
+	auto params = equation_of_motion_params(tps, trajectory);
+	auto system = gsl_odeiv2_system(eqs_of_motion, null, 10, cast(void*)&params);
+}
 
 int main(string[] args) {
 
