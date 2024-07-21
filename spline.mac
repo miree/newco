@@ -1,0 +1,12 @@
+fx:a+b*t+1/2*c*t^2+d*t^3+e*t^4+f*t^5;
+fv:(diff(fx,t));
+fa:(diff(fv,t));
+eq0:fx=x0,t=0;
+eq1:fv=v0,t=0;
+eq2:fa=a0,t=0;
+eq3:fx=x1,t=dt;
+eq4:fv=v1,t=dt;
+eq5:fa=a1,t=dt;
+
+display2d:false;
+solve([eq0,eq1,eq2,eq3,eq4,eq5],[a,b,c,d,e,f]);
