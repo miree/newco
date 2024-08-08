@@ -1,0 +1,11 @@
+CFLAGS = `pkg-config gsl --cflags`
+LDFLAGS = `pkg-config gsl --libs`
+
+%.i: %.c
+	gcc $(CFLAGS) -E $< > $@
+
+newco: newco.d gsl_import.i 
+	gdc $(CFLAGS) -o $@ $+ $(LDFLAGS)
+
+clean:
+	rm -f *.i *.o newco
