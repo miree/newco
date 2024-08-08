@@ -11,6 +11,7 @@
 /**********************
  * For special casing ImportC code.
  */
+#ifndef __IMPORTC__ 
 #define __IMPORTC__ 1
 
 /********************
@@ -170,4 +171,6 @@ typedef unsigned int __uint32_t;
 
 #if __APPLE__
 #undef __SIZEOF_INT128__
+#endif
+
 #endif
