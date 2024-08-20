@@ -72,7 +72,6 @@ struct TrajectoryParameters
 	int    Ap,At;   // atomic number of projectile and target 
 	int    Zp,Zt;   // atomic number of projectile and target
 	double beta, b; // beta=v/c and impact parameter of the projectile 
-	double accuracy = 1e-9; // reqest to GSL ode integration
 }
 
 /+ An explicitly calculated supporting point
@@ -125,112 +124,117 @@ long trajecotry_index_lookup(TrajectorySupportPoint[] trajectory, real t) {
 	}
 	return idx_a;	
 }
-double t_ret(ref TrajectorySupportPoint[] trajecotry, ref real[] x, ref real t, double eps = 5e-12) 
+interface CollisionDynamics
 {
-	real t_ret_min;
-	real t_ret_max;
-	return 0;
+	int ode(double t, const(double)* ys, double *dydts);
+	int dim();
+	double[] init_ys(double t1);
 }
-struct relativistic_motion_params {
-	real m1,m2; // masses
-	real q1,q2; // charges
-	TrajectorySupportPoint[]  *traj1;
-	TrajectorySupportPoint[]  *traj2;
-}
-extern(C) int ode_relativistic_motion(double t, double* ys, double* dydts, void* params)
+class NonRelativisticCollisionDynamics : CollisionDynamics 
 {
+	double m1,m2; // masses
+	double q1,q2; // charges in units of [elementary charge]
+	TrajectoryParameters tps;
 
-	with(cast(relativistic_motion_params*)params) {
-		if (traj1.length == 0) {
-
+	this(TrajectoryParameters tps) {
+		m1 = tps.Ap*NatureConstants.u;
+		m2 = tps.At*NatureConstants.u;
+		q1 = tps.Zp;
+		q2 = tps.Zt;
+		this.tps = tps;
+	}
+	int dim() { return 10; }
+	double[] init_ys(double t1) {
+		return 
+			[t1*tps.beta*NatureConstants.c, tps.b/2,  //  x1,y1
+			 0,-tps.b/2,                                 //  x2,y2
+			 tps.beta*NatureConstants.c, 0,             // vx1,vy1
+			 0,0,                                      // vx2,vy2
+			 t1/gamma!double(tps.beta),           // proper time tau1
+			 t1/gamma!double(0)                  // proper time tau2
+		    ];
+	}
+	int ode(double t, const(double)* ys, double *dydts)
+	{
+		with(NatureConstants) {
+			// unpack quantities from input array
+			auto r1 = ys[0..2];
+			auto r2 = ys[2..4];
+			auto v1 = ys[4..6];
+			auto v2 = ys[6..8];
+			// calculate acceleration of both particles
+			import std.math;
+			double[2] r21 = r1[]-r2[];
+			double R = sqrt(dot(r21,r21));
+			double[2] a1  = r21[] * ahc*q1*q2*c*c/(m1*R*R*R); 
+			double[2] a2  = -m1/m2 * a1[]; 
+			// pack calculated results to output array
+			dydts[0..2] = v1;
+			dydts[2..4] = v2;	
+			dydts[4..6] = a1;
+			dydts[6..8] = a2;
 		}
+		return 0;		
 	}
-	return 0;
 }
-struct nonrelativistic_motion_params {
-	real m1,m2; // masses
-	real q1,q2; // charges in units of [elementary charge]
-	TrajectorySupportPoint[]  *traj1;
-	TrajectorySupportPoint[]  *traj2;
-}
-extern(C) int ode_nonrelativistic_motion(double t, const(double)* ys, double* dydts, void* params)
-{
-	with(cast(nonrelativistic_motion_params*)params) 
-	with(NatureConstants) {
-		// unpack quantities from input array
-		auto r1 = ys[0..2];
-		auto r2 = ys[2..4];
-		auto v1 = ys[4..6];
-		auto v2 = ys[6..8];
-		// calculate acceleration of both particles
-		import std.math;
-		double[2] r21 = r1[]-r2[];
-		double R = sqrt(dot(r21,r21));
-		double[2] a1  = r21[] * ahc*q1*q2*c*c/(m1*R*R*R); 
-		double[2] a2  = -m1/m2 * a1[]; 
-		// pack calculated results to output array
-		dydts[0..2] = v1;
-		dydts[2..4] = v2;	
-		dydts[4..6] = a1;
-		dydts[6..8] = a2;
-	}
-	return 0;
-}
-TrajectorySupportPoint[] 
-integrate_eqs_of_motion(ode,T)(TrajectoryParameters tps, ode eqs_of_motion, T type) 
+
+struct CollisionSimulation
 {
 	import gsl_import;
-	TrajectorySupportPoint[] proj_trajectory, targ_trajectory;
-	auto params = nonrelativistic_motion_params(tps.Ap*NatureConstants.u, tps.At*NatureConstants.u, tps.Zp, tps.Zt , &proj_trajectory, &targ_trajectory);	
-	auto system = gsl_odeiv2_system(eqs_of_motion, null, 10, cast(void*)&params);
-
-	// setup the integrator
-	//auto T       = gsl_odeiv2_step_rkf45;
-	auto step    = gsl_odeiv2_step_alloc(type, 10);
-	auto control = gsl_odeiv2_control_y_new(tps.accuracy, 0.0);
-	auto evolve  = gsl_odeiv2_evolve_alloc(10);
-
-	double t1 = -1000; // [zs] (zeptoseconds)
-	double t2 =  1000; // [zs] 
-
-	//double beta1 = params.betap;
-	//double beta2 = 0;
-	double t = t1;
-	double h = 2; // zepto seconds
-
-	double[10] y = [t1*tps.beta*NatureConstants.c, tps.b/2,  //  x1,y1
-	                0,-tps.b/2,  //  x2,y2
-	                tps.beta*NatureConstants.c, 0,    // vx1,vy1
-	                0,0,         // vx2,vy2
-	                t1/gamma!double(tps.beta), // proper time tau1
-	                t1/gamma!double(0)       // proper time tau2
-								];
-
-
-	while (t < t2)
-	{
-		int status = gsl_odeiv2_evolve_apply(evolve, control, step,
-											 &system, 
-											 &t, t2,
-											 &h, y.ptr);
-		if (status != GSL_SUCCESS)
-			break;
-
-		// call the function once more to get the acceleration and the EM-Fields at the advanced position.
-		// Not doing this implies that the last function call is at the desired position, which is (I believe)
-		// not guaranteed by the higher order integration procedures.
-		double[10] dydt;
-		eqs_of_motion(t, y.ptr, dydt.ptr, cast(void*)&params);
-		import std.stdio;
-		writeln(y[0], " ", y[1], " ", y[2], " ", y[3]);
+	gsl_odeiv2_step      *step;
+	gsl_odeiv2_control   *control;
+	gsl_odeiv2_evolve    *evolve;
+	this(int dim, double accuracy, gsl_odeiv2_step_type *type) {
+		// setup the integrator (we have dim variables in the two body collision problem)
+		step    = gsl_odeiv2_step_alloc(type, dim);
+		control = gsl_odeiv2_control_y_new(accuracy, 0.0);
+		evolve  = gsl_odeiv2_evolve_alloc(dim);
+	}
+	extern(C) static int ode(double t, const(double)* ys, double *dydts, void* params) {
+		return (cast(CollisionDynamics)params).ode(t,ys,dydts);
 	}
 
-	return proj_trajectory;
+	TrajectorySupportPoint[2][] 
+	run(CollisionDynamics dynamics, double t1, double t2)
+	{
+		TrajectorySupportPoint[2][] trajectories;
+		gsl_odeiv2_system system = gsl_odeiv2_system(&ode, null, 10, cast(void*)dynamics);
+
+		//double t1 = dynamics.t1;
+		//double t2 = dynamics.t2;
+		double t = t1;
+		double h = 2; // zepto seconds
+
+		double[] y = dynamics.init_ys(t1);
+
+
+		while (t < t2)
+		{
+			int status = gsl_odeiv2_evolve_apply(evolve, control, step,
+												 &system, 
+												 &t, t2,
+												 &h, y.ptr);
+			if (status != GSL_SUCCESS)
+				break;
+
+			// call the function once more to get the acceleration and the EM-Fields at the advanced position.
+			// Not doing this implies that the last function call is at the desired position, which is (I believe)
+			// not guaranteed by the higher order integration procedures.
+			double[10] dydt;
+			dynamics.ode(t, y.ptr, dydt.ptr);
+			import std.stdio;
+			writeln(y[0], " ", y[1], " ", y[2], " ", y[3]);
+		}
+		return trajectories;
+	}
 }
 
 int main(string[] args) {
 
+	import gsl_import;
+
 	import std.getopt;
+	import std.stdio;
 
 	TrajectoryParameters traj_pars;
 	with(traj_pars) {
@@ -250,8 +254,11 @@ int main(string[] args) {
 		import gsl_import;
 		import std.stdio;
 		//writeln(Ap, " ",Zp, " ", At, " ", Zt, " ", beta, " ",b);
-		integrate_eqs_of_motion(traj_pars, &ode_nonrelativistic_motion, gsl_odeiv2_step_rkf45);
+		//integrate_eqs_of_motion(traj_pars, &ode_nonrelativistic_motion, gsl_odeiv2_step_rkf45);
 	}
+	auto ndyn       = new NonRelativisticCollisionDynamics(traj_pars);
+	auto simulation = CollisionSimulation(ndyn.dim, 1e-13, gsl_odeiv2_step_rkf45);
+	simulation.run(ndyn,-1000,1000);
 
 	return 0;
 }
