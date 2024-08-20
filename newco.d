@@ -23,7 +23,7 @@ Real gamma(Real)(Real beta)
 	return 1.0/sqrt(1.0-beta*beta);
 }
 
-Real dot(Real)(Real[] a, Real[] b) 
+Real dot(Real)(const(Real[]) a, const(Real[]) b) 
 {
 	import std.algorithm;
 	Real sum = 0;
@@ -128,6 +128,7 @@ interface CollisionDynamics
 {
 	int ode(double t, const(double)* ys, double *dydts);
 	int dim();
+	void set_trajecotries_ref(ref TrajectorySupportPoint[][2] traj);
 	double[] init_ys(double t1);
 }
 class NonRelativisticCollisionDynamics : CollisionDynamics 
@@ -143,6 +144,7 @@ class NonRelativisticCollisionDynamics : CollisionDynamics
 		q2 = tps.Zt;
 		this.tps = tps;
 	}
+	void set_trajecotries_ref(ref TrajectorySupportPoint[][2] traj) {}
 	int dim() { return 10; }
 	double[] init_ys(double t1) {
 		return 
@@ -173,6 +175,8 @@ class NonRelativisticCollisionDynamics : CollisionDynamics
 			dydts[2..4] = v2;	
 			dydts[4..6] = a1;
 			dydts[6..8] = a2;
+			dydts[8] = 1.0/gamma(sqrt(v1.dot(v1)));
+			dydts[9] = 1.0/gamma(sqrt(v2.dot(v2)));
 		}
 		return 0;		
 	}
@@ -194,10 +198,10 @@ struct CollisionSimulation
 		return (cast(CollisionDynamics)params).ode(t,ys,dydts);
 	}
 
-	TrajectorySupportPoint[2][] 
+	TrajectorySupportPoint[][2] 
 	run(CollisionDynamics dynamics, double t1, double t2)
 	{
-		TrajectorySupportPoint[2][] trajectories;
+		TrajectorySupportPoint[][2] trajectories;
 		gsl_odeiv2_system system = gsl_odeiv2_system(&ode, null, 10, cast(void*)dynamics);
 
 		//double t1 = dynamics.t1;
@@ -205,6 +209,7 @@ struct CollisionSimulation
 		double t = t1;
 		double h = 2; // zepto seconds
 
+		dynamics.set_trajecotries_ref(trajectories);
 		double[] y = dynamics.init_ys(t1);
 
 
@@ -223,7 +228,16 @@ struct CollisionSimulation
 			double[10] dydt;
 			dynamics.ode(t, y.ptr, dydt.ptr);
 			import std.stdio;
-			writeln(y[0], " ", y[1], " ", y[2], " ", y[3]);
+			trajectories[0] ~= TrajectorySupportPoint();
+			trajectories[1] ~= TrajectorySupportPoint();
+			trajectories[0][$-1].t = t;
+			trajectories[0][$-1].x[0..3] = [y[0], y[4], dydt[4]];
+			trajectories[0][$-1].y[0..3] = [y[1], y[5], dydt[5]];
+			trajectories[1][$-1].t = t;
+			trajectories[1][$-1].x[0..3] = [y[2], y[6], dydt[6]];
+			trajectories[1][$-1].y[0..3] = [y[3], y[7], dydt[7]];
+
+			//writeln(y[0], " ", y[1], " ", y[2], " ", y[3]);
 		}
 		return trajectories;
 	}
@@ -258,7 +272,14 @@ int main(string[] args) {
 	}
 	auto ndyn       = new NonRelativisticCollisionDynamics(traj_pars);
 	auto simulation = CollisionSimulation(ndyn.dim, 1e-13, gsl_odeiv2_step_rkf45);
-	simulation.run(ndyn,-1000,1000);
+	auto trajectories = simulation.run(ndyn,-1000,1000);
+
+	import std.algorithm, std.range;
+	foreach(points; zip(trajectories[0],trajectories[1])) {
+		writeln(points[0].x[0], " ", points[0].y[0], " ", 
+		        points[1].x[0], " ", points[1].y[0]);
+	}
+
 
 	return 0;
 }
