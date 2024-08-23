@@ -15,6 +15,7 @@ enum NatureConstants {
 	me   = 0.51099893, // electron mass      [MeV/c^2]
 }
 
+
 ///   beta = v/c
 ///   gamma = 1/sqrt(1-(v/c)^2)
 Real gamma(Real)(Real beta)
@@ -36,6 +37,45 @@ unittest {
 	assert(dot([1,0],[0,1])==0);
 	assert(dot([1,1],[1,1])==2);
 	assert(dot([2,2],[2,2])==8);
+}
+enum dim = 2;
+struct Vec {
+	double[dim] data;
+	alias data this;
+	this(double[dim] a) { data = a; }
+	this(double[]    a) { data = a; }
+	ref Vec opOpAssign(string op)(double rhs) if (op == "*" || op == "/") {
+		mixin("data[] " ~ op ~ "= rhs;");
+		return this;
+	}
+	ref Vec opOpAssign(string op)(in Vec rhs) if (op == "+" || op == "-") {
+		mixin("data[] " ~ op ~ "= rhs.data[];");
+		return this;
+	}
+	Vec opBinary(string op)(double rhs) if (op == "*" || op == "/") { 
+		auto result = Vec(data);
+		mixin("return result " ~ op ~ "= rhs;"); 
+	}
+	Vec opBinaryRight(string op)(double lhs) if (op == "*" || op == "/") { 
+		auto result = Vec(data);
+		mixin("return result " ~ op ~ "= lhs;"); 
+	}
+	Vec opBinary(string op)(in Vec rhs) if (op == "+" || op == "-") { 
+		auto result = Vec(data);
+		mixin("return result " ~ op ~ "= rhs;"); 
+	}
+	double opBinary(string op)(in Vec rhs) if (op == "*") { 
+		return dot(data, rhs.data); 
+	}
+}
+unittest {
+	auto v = Vec([1,2]);
+	auto w = Vec([2,3]);
+	auto x = v+w;
+	Vec y = v+2*x;
+	double vw = v*w;
+	double wv = w*v;
+	v*=2;
 }
 
 
@@ -126,10 +166,9 @@ long trajecotry_index_lookup(TrajectorySupportPoint[] trajectory, real t) {
 }
 interface CollisionDynamics
 {
-	int ode(double t, const(double)* ys, double *dydts);
-	int dim();
 	void set_trajecotries_ref(ref TrajectorySupportPoint[][2] traj);
-	double[] init_ys(double t1);
+	double[10] init_ys(double t1);
+	int ode(double t, const(double)* ys, double *dydts);
 }
 class NonRelativisticCollisionDynamics : CollisionDynamics 
 {
@@ -145,8 +184,7 @@ class NonRelativisticCollisionDynamics : CollisionDynamics
 		this.tps = tps;
 	}
 	void set_trajecotries_ref(ref TrajectorySupportPoint[][2] traj) {}
-	int dim() { return 10; }
-	double[] init_ys(double t1) {
+	double[10] init_ys(double t1) {
 		return 
 			[t1*tps.beta*NatureConstants.c, tps.b/2,  //  x1,y1
 			 0,-tps.b/2,                                 //  x2,y2
@@ -182,14 +220,79 @@ class NonRelativisticCollisionDynamics : CollisionDynamics
 	}
 }
 
+class NonRelativisticMagneticCollisionDynamics : CollisionDynamics 
+{
+	double m1,m2; // masses
+	double q1,q2; // charges in units of [elementary charge]
+	TrajectoryParameters tps;
+	TrajectorySupportPoint[][2] trajectories;
+
+	this(TrajectoryParameters tps) {
+		m1 = tps.Ap*NatureConstants.u;
+		m2 = tps.At*NatureConstants.u;
+		q1 = tps.Zp;
+		q2 = tps.Zt;
+		this.tps = tps;
+	}
+	void set_trajecotries_ref(ref TrajectorySupportPoint[][2] traj) {
+		trajectories = traj;
+	}
+	double[10] init_ys(double t1) {
+		return 
+			[t1*tps.beta*NatureConstants.c, tps.b/2,  //  x1,y1
+			 0,-tps.b/2,                                 //  x2,y2
+			 tps.beta*NatureConstants.c, 0,             // vx1,vy1
+			 0,0,                                      // vx2,vy2
+			 t1/gamma!double(tps.beta),           // proper time tau1
+			 t1/gamma!double(0)                  // proper time tau2
+		    ];
+	}
+	int ode(double t, const(double)* ys, double *dydts)
+	{
+		with(NatureConstants) {
+			// unpack quantities from input array
+			auto r1 = Vec(ys[0..2]);
+			auto r2 = Vec(ys[2..4]);
+			auto v1 = Vec(ys[4..6]);
+			auto v2 = Vec(ys[6..8]);
+			// calculate acceleration of both particles
+			import std.math;
+
+			Vec    r12  = r2-r1;
+			double R12  = sqrt(r12*r12);
+			Vec    E12  = r12 * (ahc*q1/R12/R12/R12);
+			double Bz12 = (v1[0]*r12[1] - v1[1]*r12[0])/c * 1.44*q1 / R12/R12/R12;
+			Vec    a2   = ( E12 + Vec([v2[1]*Bz12, -v2[0]*Bz12])/c - v2*(v2*E12)/c/c ) * (q2/m2)*c*c; 
+
+			Vec    r21  = r1-r2;
+			double R21  = sqrt(r21*r21);
+			Vec    E21  = r21 * (ahc*q2/R21/R21/R21);
+			double Bz21 = (v2[0]*r21[1] - v2[1]*r21[0])/c * 1.44*q2 / R21/R21/R21;
+			Vec    a1   = ( E21 + Vec([v1[1]*Bz21, -v1[0]*Bz21])/c - v1*(v1*E21)/c/c ) * (q1/m1)*c*c; 
+
+
+			//// pack calculated results to output array
+			dydts[0..2] = v1.data;
+			dydts[2..4] = v2.data;	
+			dydts[4..6] = a1.data;
+			dydts[6..8] = a2.data;
+			dydts[8] = 1.0/gamma(sqrt(v1*v1));
+			dydts[9] = 1.0/gamma(sqrt(v2*v2));
+		}
+		return 0;		
+	}
+}
+
+
 struct CollisionSimulation
 {
 	import gsl_import;
 	gsl_odeiv2_step      *step;
 	gsl_odeiv2_control   *control;
 	gsl_odeiv2_evolve    *evolve;
-	this(int dim, double accuracy, gsl_odeiv2_step_type *type) {
+	this(double accuracy, gsl_odeiv2_step_type *type) {
 		// setup the integrator (we have dim variables in the two body collision problem)
+		auto dim = 10;
 		step    = gsl_odeiv2_step_alloc(type, dim);
 		control = gsl_odeiv2_control_y_new(accuracy, 0.0);
 		evolve  = gsl_odeiv2_evolve_alloc(dim);
@@ -210,7 +313,7 @@ struct CollisionSimulation
 		double h = 2; // zepto seconds
 
 		dynamics.set_trajecotries_ref(trajectories);
-		double[] y = dynamics.init_ys(t1);
+		double[10] y = dynamics.init_ys(t1);
 
 
 		while (t < t2)
@@ -250,9 +353,12 @@ int main(string[] args) {
 	import std.getopt;
 	import std.stdio;
 
+	string mode;
+
 	TrajectoryParameters traj_pars;
 	with(traj_pars) {
 		auto getopt_result = getopt(args,
+			"mode", "classical|magnetic|relativistic",   &mode,
 			"Ap", "mass number of projectile",   &Ap,
 			"Zp", "charge number of projectile", &Zp,
 			"At", "mass number of target",       &At,
@@ -270,8 +376,15 @@ int main(string[] args) {
 		//writeln(Ap, " ",Zp, " ", At, " ", Zt, " ", beta, " ",b);
 		//integrate_eqs_of_motion(traj_pars, &ode_nonrelativistic_motion, gsl_odeiv2_step_rkf45);
 	}
-	auto ndyn       = new NonRelativisticCollisionDynamics(traj_pars);
-	auto simulation = CollisionSimulation(ndyn.dim, 1e-13, gsl_odeiv2_step_rkf45);
+	CollisionDynamics select_mode(string m) {
+		switch(m) {
+			case "classical": return new NonRelativisticCollisionDynamics(traj_pars); break;
+			case "magnetic":  return new NonRelativisticMagneticCollisionDynamics(traj_pars); break;
+			default:          return new NonRelativisticCollisionDynamics(traj_pars);
+		}
+	}
+	auto ndyn         = select_mode(mode);//new NonRelativisticMagneticCollisionDynamics(traj_pars);
+	auto simulation   = CollisionSimulation(1e-13, gsl_odeiv2_step_rkf45);
 	auto trajectories = simulation.run(ndyn,-1000,1000);
 
 	import std.algorithm, std.range;
