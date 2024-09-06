@@ -15,6 +15,41 @@ enum NatureConstants {
 	me   = 0.51099893, // electron mass      [MeV/c^2]
 }
 
+/+ extract mass number (A) and charge number (Z) from the isotope
+ + name in the form "208Pb" or "Pb-208"
+ +/
+void get_AZ(string isotope, out int A, out int Z) {
+	string[] elements = [
+		"H",  "He", "Li", "Be", "B",  "C",  "N",  "O",  "F",  "Ne",
+		"Na", "Mg", "Al", "Si", "P",  "S",  "Cl", "Ar", "K",  "Ca",
+		"Sc", "Ti", "V",  "Cr", "Mn", "Fe", "Co", "Ni", "Cu", "Zn",
+		"Ga", "Ge", "As", "Se", "Br", "Kr", "Rb", "Sr", "Y",  "Zr",
+		"Nb", "Mo", "Tc", "Ru", "Rh", "Pd", "Ag", "Cd", "In", "Sn",
+		"Sb", "Te", "I",  "Xe", "Cs", "Ba", "La", "Ce", "Pr", "Nd",
+		"Pm", "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er", "Tm", "Yb",
+		"Lu", "Hf", "Ta", "W",  "Re", "Os", "Ir", "Pt", "Au", "Hg",
+		"Tl", "Pb", "Bi", "Po", "At", "Rn", "Fr", "Ra", "Ac", "Th",
+		"Pa", "U",  "Np", "Pu", "Am", "Cm", "Bk", "Cf", "Es", "Fm",
+		"Md", "No", "Lr", "Rf", "Db", "Sg", "Bh", "Hs", "Mt",
+		"Ds", "Rg", "Cn", "Nh", "Fl", "Mc", "Lv", "Ts", "Og"
+	];
+	import std.algorithm, std.range, std.conv, std.ascii;
+	string massnumber, element;
+	if (isotope.canFind('-')) { // "Pb-208"
+		massnumber = isotope.split('-')[1];
+		element    = isotope.split('-')[0];
+	} else { // "208Pb"
+		auto len = isotope.countUntil!(c=>!c.isDigit);
+		massnumber = isotope[0..len];
+		element    = isotope[len..$];
+	}
+	if (element.length == 1) element = "" ~ element[0].toUpper;
+	else if (element.length == 2) element = "" ~ element[0].toUpper ~ element[1].toLower;
+	if (!elements.canFind(element)) throw new Exception("unkown element in " ~ isotope);
+	A = massnumber.to!int;
+	Z = cast(int)elements.countUntil(element);
+}
+
 
 ///   beta = v/c
 ///   gamma = 1/sqrt(1-(v/c)^2)
@@ -24,6 +59,7 @@ Real gamma(Real)(Real beta)
 	return 1.0/sqrt(1.0-beta*beta);
 }
 
+// dot product of two vectors
 Real dot(Real)(const(Real[]) a, const(Real[]) b) 
 {
 	import std.algorithm;
@@ -77,7 +113,6 @@ unittest {
 	double wv = w*v;
 	v*=2;
 }
-
 
 /+ 5-th order spline connecting two points (x0=x(0) and x1=x(dt)) 
  + with known: [position, velocity, acceleration]
@@ -133,7 +168,7 @@ struct TrajectorySupportPoint
  + Also make sure that the spline coefficients for that segment are
  + calculated. 
  +/
-long trajecotry_index_lookup(TrajectorySupportPoint[] trajectory, real t) {
+long trajectory_index_lookup(TrajectorySupportPoint[] trajectory, real t) {
 	assert (trajectory.length > 0);
 	assert (t >= trajectory[0].t);
 	assert (t <= trajectory[$-1].t);
@@ -166,7 +201,7 @@ long trajecotry_index_lookup(TrajectorySupportPoint[] trajectory, real t) {
 }
 interface CollisionDynamics
 {
-	void set_trajecotries_ref(ref TrajectorySupportPoint[][2] traj);
+	void set_trajectories_ref(ref TrajectorySupportPoint[][2] traj);
 	double[10] init_ys(double t1);
 	int ode(double t, const(double)* ys, double *dydts);
 }
@@ -183,7 +218,7 @@ class NonRelativisticCollisionDynamics : CollisionDynamics
 		q2 = tps.Zt;
 		this.tps = tps;
 	}
-	void set_trajecotries_ref(ref TrajectorySupportPoint[][2] traj) {}
+	void set_trajectories_ref(ref TrajectorySupportPoint[][2] traj) {}
 	double[10] init_ys(double t1) {
 		return 
 			[t1*tps.beta*NatureConstants.c, tps.b/2,  //  x1,y1
@@ -234,7 +269,7 @@ class NonRelativisticMagneticCollisionDynamics : CollisionDynamics
 		q2 = tps.Zt;
 		this.tps = tps;
 	}
-	void set_trajecotries_ref(ref TrajectorySupportPoint[][2] traj) {
+	void set_trajectories_ref(ref TrajectorySupportPoint[][2] traj) {
 		trajectories = traj;
 	}
 	double[10] init_ys(double t1) {
@@ -291,7 +326,7 @@ struct CollisionSimulation
 	gsl_odeiv2_control   *control;
 	gsl_odeiv2_evolve    *evolve;
 	this(double accuracy, gsl_odeiv2_step_type *type) {
-		// setup the integrator (we have dim variables in the two body collision problem)
+		// setup the integrator (we have <dim> variables in the two body collision problem)
 		auto dim = 10;
 		step    = gsl_odeiv2_step_alloc(type, dim);
 		control = gsl_odeiv2_control_y_new(accuracy, 0.0);
@@ -312,7 +347,7 @@ struct CollisionSimulation
 		double t = t1;
 		double h = 2; // zepto seconds
 
-		dynamics.set_trajecotries_ref(trajectories);
+		dynamics.set_trajectories_ref(trajectories);
 		double[10] y = dynamics.init_ys(t1);
 
 
@@ -346,36 +381,16 @@ struct CollisionSimulation
 	}
 }
 
-int main(string[] args) {
+
+/+ driver of the simulation:
+ + select physics class based on mode
+ + execute the ode integrator
+ + output resulting trajectories
+ +/ 
+int newco(TrajectoryParameters traj_pars, string mode) {
 
 	import gsl_import;
 
-	import std.getopt;
-	import std.stdio;
-
-	string mode;
-
-	TrajectoryParameters traj_pars;
-	with(traj_pars) {
-		auto getopt_result = getopt(args,
-			"mode", "classical|magnetic|relativistic",   &mode,
-			"Ap", "mass number of projectile",   &Ap,
-			"Zp", "charge number of projectile", &Zp,
-			"At", "mass number of target",       &At,
-			"Zt", "charge number of target",     &Zt,
-			"v", "projectile velocity v/c",     &beta,
-			"b", "projectile impact parameter", &b
-			);
-		if(getopt_result.helpWanted) {
-			defaultGetoptPrinter("newco - nuclear colision simulator\n",
-				getopt_result.options);
-			return 0;
-		}
-		import gsl_import;
-		import std.stdio;
-		//writeln(Ap, " ",Zp, " ", At, " ", Zt, " ", beta, " ",b);
-		//integrate_eqs_of_motion(traj_pars, &ode_nonrelativistic_motion, gsl_odeiv2_step_rkf45);
-	}
 	CollisionDynamics select_mode(string m) {
 		switch(m) {
 			case "classical": return new NonRelativisticCollisionDynamics(traj_pars); break;
@@ -389,10 +404,65 @@ int main(string[] args) {
 
 	import std.algorithm, std.range;
 	foreach(points; zip(trajectories[0],trajectories[1])) {
+		import std.stdio;
 		writeln(points[0].x[0], " ", points[0].y[0], " ", 
 		        points[1].x[0], " ", points[1].y[0]);
 	}
 
+	return 0;
+}
 
+
+int main(string[] args) {
+	try {
+		import std.getopt;
+		import std.stdio;
+
+		// read trajectory parameters from args
+
+		string mode; // select between classical/magnetic/relativistic 
+		string projectile, target; // these allow input of isotopes in the form 208Pb or Pb-208
+
+		TrajectoryParameters traj_pars;
+		with(traj_pars) {
+			auto getopt_result = getopt(args,
+				"mode", "classical|magnetic|relativistic",   &mode,
+				"p|projectile", "projectile isotope written like 12C or Ca-40", &projectile,
+				"t|target", "target isotope written like 56Fe or Au-197", &target,
+				"Ap", "mass number of projectile",   &Ap,
+				"Zp", "charge number of projectile", &Zp,
+				"At", "mass number of target",       &At,
+				"Zt", "charge number of target",     &Zt,
+				"v|beta", "projectile velocity v/c",     &beta,
+				"b|ipar", "projectile impact parameter", &b
+				);
+			if(getopt_result.helpWanted) {
+				defaultGetoptPrinter("newco - nuclear colision simulator\n",
+					getopt_result.options);
+				return 0;
+			}
+			
+			if (projectile.length) projectile.get_AZ(Ap,Zp);
+			if (target.length)     target.get_AZ(At,Zt);
+
+			string error_msg;
+			if (At is At.init)     error_msg ~= "  target mass number not defined\n";
+			if (At is Zt.init)     error_msg ~= "  target charge number not defined\n";
+			if (At is Ap.init)     error_msg ~= "  proectile mass number not defined\n";
+			if (At is Zp.init)     error_msg ~= "  proectile charge number not defined\n";
+			if (beta is beta.init) error_msg ~= "  proectile velocity not defined\n";
+			if (b is beta.init)    error_msg ~= "  proectile impact parameter not defined\n";
+		
+			if (error_msg.length) throw new Exception(error_msg);
+		}
+
+		// run the simulation
+		return newco(traj_pars, mode);
+
+	} catch (Exception e) {
+		import std.stdio;
+		stderr.writeln("Error:\n", e.msg);
+		return -1;
+	}
 	return 0;
 }
