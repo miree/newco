@@ -8,8 +8,8 @@
  + theta is the angle relative to the beam in the rest frame of the nucleus. The difference between the direction of the 
  + beam and the direction of the scattered nucleus is neglected in the transformation into the laboratory system.
  +
- + Only transitions with given matrix elements are considered. Internal conversion and deorientation by hyperfine fields
- + are not included.
+ + Only transitions with given matrix elements are considered. Internal conversion is included if the coefficients are given.
+ + Deorientation by hyperfine fields is not included.
  +/
 module decay;
 
@@ -24,9 +24,10 @@ struct GammaLine
 {
 	int      from, to;
 	double   energy;     // transition energy [MeV]
-	double   width;      // partial width [MeV]
+	double   width;      // partial width for the emission of the gamma ray [MeV]
 	double   delta;      // mixing ratio: amplitude of the second multipolarity divided by the first one. nan if there is only one
-	double   yield;      // in units of the given populations
+	double   yield;      // number of gamma rays in units of the given populations
+	double   level_width; // total width of the initial level including conversion electrons [MeV]
 	double[] a;          // a[k/2] for k=0,2,4..., a[0] = 1
 
 	/// angular distribution in the rest frame, the average over all directions is 1
@@ -40,7 +41,25 @@ struct GammaLine
 		double d = 1-beta*cos(theta);
 		return distribution((cos(theta)-beta)/d) * (1-beta*beta)/(d*d);
 	}
+	/// angle in the rest frame that corresponds to theta in the laboratory
+	static double theta_rest(double theta, double beta) { return acos(fmax(-1, fmin(1, (cos(theta)-beta)/(1-beta*cos(theta))))); }
 	double energy_lab(double theta, double beta) const { return energy*sqrt(1-beta*beta)/(1-beta*cos(theta)); }
+}
+
+/// internal conversion coefficient: number of conversion electrons per gamma ray in the transition between two levels
+struct Conversion
+{
+	int    from, to;
+	double alpha;
+	/// parse something like "2:0:0.021"
+	static Conversion parse(string s) {
+		import std.array, std.conv;
+		auto parts = s.split(':');
+		if (parts.length != 3) throw new Exception("conversion coefficient has to be given as from:to:alpha, not " ~ s);
+		auto c = Conversion(parts[0].to!int, parts[1].to!int, parts[2].to!double);
+		if (!(c.alpha >= 0)) throw new Exception("conversion coefficient has to be positive: " ~ s);
+		return c;
+	}
 }
 
 private int sign(int exponent) { return exponent % 2 ? -1 : 1; }
@@ -62,8 +81,9 @@ private double F(int k, int l1, int l2, int twoIf, int twoI) {
 
 /+ Decay of all levels except the initial one (level 0).
  + populations has the same order as ExcitationResult.state_probability
+ + Feeding by conversion electrons is treated as if they had the angular distribution of the gamma rays.
  +/
-GammaLine[] gamma_decay(const Nucleus nucleus, const double[] populations) {
+GammaLine[] gamma_decay(const Nucleus nucleus, const double[] populations, const Conversion[] conversions = null) {
 	import std.array, std.range;
 	auto levels = nucleus.levels;
 	// orientation of each level: tensor[level][k/2] = sqrt(2I+1) * sum_M (-1)^(I-M) <I M I -M|k 0> P(M). The k=0 component is sum_M P(M).
@@ -85,6 +105,10 @@ GammaLine[] gamma_decay(const Nucleus nucleus, const double[] populations) {
 	}
 	assert(offset == populations.length);
 
+	double alpha(int i, int f) {
+		foreach(c;conversions) if ((c.from == i && c.to == f) || (c.from == f && c.to == i)) return c.alpha;
+		return 0;
+	}
 	GammaLine[] lines;
 	auto order = iota(cast(int)levels.length).array;
 	order.sort!((i,j) => levels[i].E > levels[j].E);
@@ -122,13 +146,15 @@ GammaLine[] gamma_decay(const Nucleus nucleus, const double[] populations) {
 				if (k <= If2) feed ~= U*B;
 			}
 			if (line.a.length == 0) line.a = [1.0];
-			total_width += width;
+			total_width += width*(1+alpha(i, f));
 			decays      ~= line;
 			feeding     ~= feed;
 		}
 		foreach(n, ref line;decays) {
 			double branching = line.width/total_width;
-			line.yield = branching*tensor[i][0];
+			line.yield       = branching*tensor[i][0];
+			line.level_width = total_width;
+			branching *= 1+alpha(i, line.to);
 			foreach(k,x;feeding[n]) tensor[line.to][k] += branching*x;
 		}
 		lines ~= decays;
@@ -214,4 +240,18 @@ unittest { // cascade 4+ -> 2+ -> 0+ from maximum alignment (stretched, M=0) and
 	P2[6..$] = 0;
 	auto direct = gamma_decay(nucleus, P2);
 	foreach(k;0..3) assert(isClose(direct[$-1].a[k], lines[1].a[k], 1e-10));
+}
+unittest { // internal conversion: yields and total width
+	auto nucleus = Nucleus([Level(0,0,1), Level(0.5,4,1), Level(1.2,4,1)], 
+		[MatrixElement(0,1,Multipolarity('E',2),50), MatrixElement(1,2,Multipolarity('E',2),80), MatrixElement(0,2,Multipolarity('E',2),10)]);
+	auto P = zeros(11);
+	P[1+5+2] = 1;
+	auto a = gamma_decay(nucleus, P), b = gamma_decay(nucleus, P, [Conversion.parse("0:1:0.5"), Conversion(2,1,1)]);
+	double w0 = a[0].to == 0 ? a[0].width : a[1].width, w1 = a[0].to == 1 ? a[0].width : a[1].width;
+	foreach(line;b) {
+		if (line.from == 2) assert(isClose(line.yield, line.width/(w0+2*w1)) && isClose(line.level_width, w0+2*w1));
+		else                assert(isClose(line.yield, 2*w1/(w0+2*w1)/1.5));
+	}
+	import std.exception;
+	assertThrown(Conversion.parse("1:0"));
 }

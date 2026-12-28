@@ -35,6 +35,8 @@ struct Settings
 	AngularCut cut;
 	bool       gammas = false; // print gamma ray yields and angular distributions
 	double[]   gamma_angles;   // [rad]
+	string       gamma_file;   // write angular distributions into this file
+	Conversion[] conversions;
 	double     gamma_beta;     // velocity of the nucleus at the time of the decay, nan for the default
 	bool        use_target = false; // average over the energy loss in a thick target
 	ThickTarget target;
@@ -348,17 +350,23 @@ void report_gammas(Scan[] scans, const Settings settings) {
 	if (!isNaN(settings.gamma_beta)) beta = settings.gamma_beta;
 
 	writefln("# gamma rays for %s, nucleus with velocity beta = %.6g", settings.use_cut ? "the scattering angles above" : "all impact parameters of the scan", beta);
+	File file;
+	if (settings.gamma_file.length) {
+		file = File(settings.gamma_file, "w+");
+		file.writefln("# gamma rays of the %s, velocity beta = %.6g in beam direction. Angles are relative to the beam", settings.excited == 0 ? "projectile" : "target", beta);
+		file.writeln( "# integrated over the angles of the scattered particles", settings.use_cut ? " inside of the cut" : "", ". Data blocks are separated by two empty lines");
+	}
 	foreach(m,mode;settings.modes) {
 		double[] sigma; // [mb] for each magnetic substate
 		foreach(state;0..scans[0].results[m].excitation.state_probability.length) sigma ~= scans.average((s) {
 			auto P = s.column(m, (ref r) => r.excitation.state_probability[state]);
 			return 10*(settings.use_cut ? integrate_with_cut(s.b, P, s.angles(m), settings.cut).integral : integrate_cross_section(s.b, P));
 		});
-		auto lines = gamma_decay(settings.nucleus, sigma);
+		auto lines = gamma_decay(settings.nucleus, sigma, settings.conversions);
 		foreach(l;1..settings.nucleus.levels.length) if (!lines.canFind!(line => line.from == l))
 			stderr.writefln("Warning: level %s has no gamma decay, because there is no matrix element to a lower level", l);
 		foreach(line;lines) {
-			double lifetime = NatureConstants.hbar/lines.filter!(x => x.from == line.from).map!(x => x.width).sum*1e-9; // [ps]
+			double lifetime = NatureConstants.hbar/line.level_width*1e-9; // [ps]
 			writefln("# gamma %s->%s %s: %.6g MeV, %.6g mb, lifetime of level %s %.4g ps%s%s", line.from, line.to, mode, line.energy, line.yield, line.from, lifetime, 
 				isNaN(line.delta) ? "" : format(", mixing ratio %.4g", line.delta),
 				line.a[1..$].enumerate(1).map!(a => format(", a%s = %.5f", 2*a[0], a[1])).join);
@@ -366,6 +374,17 @@ void report_gammas(Scan[] scans, const Settings settings) {
 				writefln("#   about %.2g%% of these nuclei decay inside of the target", 100*(1-exp(-settings.target.time_from_center/(lifetime*gamma(beta)))));
 			foreach(t;settings.gamma_angles) 
 				writefln("#   at %6.2f degree: %10.6g MeV %12.6g mb/sr", t*180/PI, line.energy_lab(t,beta), line.yield*line.distribution_lab(t,beta)/(4*PI));
+			if (settings.gamma_file.length) {
+				file.writefln("# transition %s->%s, %s, %.6g MeV, total cross section %.6g mb%s", line.from, line.to, mode, line.energy, line.yield,
+					line.a[1..$].enumerate(1).map!(a => format(", a%s = %.5f", 2*a[0], a[1])).join);
+				file.writefln("#%13s %14s %16s %16s %14s", "1:theta[deg]", "2:E_lab[MeV]", "3:lab[mb/sr]", "4:theta_rest", "5:W_rest");
+				foreach(degree;0..181) {
+					double t = degree*PI/180, rest = GammaLine.theta_rest(t, beta);
+					file.writefln("%14s %14.8g %16.8g %16.8g %14.8g", degree, line.energy_lab(t,beta), line.yield*line.distribution_lab(t,beta)/(4*PI),
+						rest*180/PI, line.distribution(cos(rest)));
+				}
+				file.writeln("\n");
+			}
 		}
 	}
 }
@@ -397,7 +416,7 @@ int main(string[] args) {
 		string mode = "classical"; // select between classical/magnetic/relativistic/straightline
 		string projectile, target; // these allow input of isotopes in the form 208Pb or Pb-208
 		string excite = "projectile";
-		string[] levels, matrix_elements, absorption_terms, densities;
+		string[] levels, matrix_elements, absorption_terms, densities, conversions;
 		string theta_range, gamma_angles, theta_frame = "lab";
 		bool   compare, no_recoil, no_multiple_scattering;
 		double E, Emax, bmax, thickness, exit_energy, resolution = 0;
@@ -434,6 +453,8 @@ int main(string[] args) {
 				"no-multiple-scattering", "with --thickness and --theta: don't include multiple scattering in the angular resolution", &no_multiple_scattering,
 				"gamma", "with --bmax: print gamma ray yields and angular distributions, using the given matrix elements", &settings.gammas,
 				"gamma-angles", "same as --gamma, and print cross sections and energies in the laboratory for these angles relative to the beam [degree], e.g. 30,90,150", &gamma_angles,
+				"gamma-file", "same as --gamma, and write the angular distributions in the laboratory from 0 to 180 degree into this file", &settings.gamma_file,
+				"conversion", "internal conversion coefficient of a transition from:to:alpha, e.g. 1:0:0.021", &conversions,
 				"gamma-beta", "velocity v/c of the nucleus when it emits the gamma ray (default: beam velocity for the projectile, 0 for the target)", &settings.gamma_beta,
 				"thickness", "with --bmax: average over the energy loss in a target with this thickness [mg/cm^2]", &thickness,
 				"exit-energy", "projectile energy behind the target [MeV/u], replaces the calculated energy loss", &exit_energy,
@@ -500,6 +521,9 @@ int main(string[] args) {
 			settings.gammas       = true;
 			settings.gamma_angles = gamma_angles.split(',').map!(x => double(x.to!double*PI/180)).array;
 		}
+		if (settings.gamma_file.length) settings.gammas = true;
+		settings.conversions = conversions.map!(Conversion.parse).array;
+		foreach(c;settings.conversions) if (min(c.from,c.to) < 0 || max(c.from,c.to) >= levels.length) throw new Exception("conversion coefficient for a level that doesn't exist");
 		if (settings.gammas && (isNaN(bmax) || levels.length < 2)) 
 			throw new Exception("--gamma needs a scan of the impact parameter (--bmax) and at least two levels");
 		if (!isNaN(settings.gamma_beta) && !(settings.gamma_beta >= 0 && settings.gamma_beta < 1)) throw new Exception("--gamma-beta has to be between 0 and 1");

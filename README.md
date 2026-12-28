@@ -72,11 +72,12 @@ is no `--no-multiple-scattering`. This is only possible for laboratory angles.
 # Gamma rays
 `--gamma` (together with `--bmax`) prints yield, lifetime and angular distribution W = 1 + a2 P2(cos(theta)) + a4 P4(cos(theta)) + ... of all
 gamma rays, for the angular range of `--theta` if there is one. theta is relative to the beam in the rest frame of the nucleus. 
-`--gamma-angles 30,90,150` prints also energy and cross section in the laboratory at these angles, where the nucleus moves with 
+`--gamma-file NAME` writes the complete angular distributions in the laboratory in steps of 1 degree, with the Doppler shifted energy, 
+which can be folded with the efficiency and geometry of a detector array. `--gamma-angles 30,90,150` prints also energy and cross section in the laboratory at these angles, where the nucleus moves with 
 the beam velocity (projectile) or is at rest (target), or has the velocity `--gamma-beta`.
 
 Branching ratios, mixing ratios (E2/M1 sign: delta = 0.835 E[MeV] <E2>[eb]/<M1>[muN]) and feeding from higher levels follow from the matrix 
-elements given with `--me`, so all relevant ones are needed. Not included: internal conversion, deorientation by hyperfine 
+elements given with `--me`, so all relevant ones are needed. Internal conversion coefficients are given with `--conversion from:to:alpha`. Not included: deorientation by hyperfine 
 fields (reduces a2, a4 for ions in vacuum), decay of level 0, and the angle between scattered nucleus and beam.
 
 # Thick targets
