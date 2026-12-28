@@ -76,6 +76,16 @@ Branching ratios, mixing ratios (E2/M1 sign: delta = 0.835 E[MeV] <E2>[eb]/<M1>[
 elements given with `--me`, so all relevant ones are needed. Not included: internal conversion, deorientation by hyperfine 
 fields (reduces a2, a4 for ions in vacuum), decay of level 0, and the angle between scattered nucleus and beam.
 
+# Thick targets
+`--thickness` in mg/cm^2 (together with `--bmax`) averages all cross sections over the energy loss of the projectile in the target, by 
+integration with 3 points. The table is printed for each of these energies. The energy loss follows from the Bethe formula with shell 
+and Lindhard-Sorensen corrections. It agrees with the NIST tables for protons within about 2.5% (10 to 1000 MeV), but was not compared 
+with data for heavy ions. If the energy behind the target is known, give it with `--exit-energy`. 
+
+The gamma rays of the projectile are then emitted with the velocity behind the target. The fraction of decays inside of the target
+is printed, `--gamma-beta` changes the velocity. Multiple scattering is not included, only its width is printed. It should be small compared 
+to the angular range of `--theta`.
+
 # Physics
 * **Retarded positions** (`trajectory.d`): the supporting point where the world-line crosses the past light cone is
   searched starting from the previous result, then Newton's method is used on the spline between two points.

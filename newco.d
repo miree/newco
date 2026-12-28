@@ -19,6 +19,7 @@ import absorption;
 import folding;
 import angular_cut;
 import decay;
+import stopping;
 
 /// everything that can be configured on the command line, except the trajectory parameters
 struct Settings
@@ -35,6 +36,8 @@ struct Settings
 	bool       gammas = false; // print gamma ray yields and angular distributions
 	double[]   gamma_angles;   // [rad]
 	double     gamma_beta;     // velocity of the nucleus at the time of the decay, nan for the default
+	bool        use_target = false; // average over the energy loss in a thick target
+	ThickTarget target;
 	bool     substates = false;
 	string   trajectory_file;
 }
@@ -102,16 +105,23 @@ void write_trajectory(File f, CollisionDynamics dyn) {
 }
 
 /+ driver of the simulation:
- + select physics class based on mode, calculate trajectories and (if there are any levels) the excitation
+ + select physics class based on mode, calculate trajectories and (if there are any levels) the excitation.
+ + The excitation is set to zero if the transmission is smaller than min_transmission.
  +/ 
-Collision collide(TrajectoryParameters tps, string mode, const Settings settings, string trajectory_file = null) {
+Collision collide(TrajectoryParameters tps, string mode, const Settings settings, string trajectory_file = null, double min_transmission = 0) {
 	auto dyn = simulate(mode, tps, settings.accuracy, settings.timeframe);
 	Collision result;
 	result.trajectory = dyn.summary;
 	if (trajectory_file.length) write_trajectory(trajectory_file == "-" ? stdout : File(trajectory_file, "w+"), dyn);
-	if (settings.nucleus.levels.length) 
-		result.excitation = new CoupledChannels(dyn, settings.excited, settings.nucleus).run(settings.excitation);
 	result.transmission = transmission(dyn, settings.absorption);
+	if (settings.nucleus.levels.length && result.transmission < min_transmission) { // the excitation doesn't matter
+		result.excitation.level_probability = new double[settings.nucleus.levels.length];
+		result.excitation.state_probability = new double[settings.nucleus.levels.map!(l => l.twoI+1).sum];
+		result.excitation.level_probability[] = 0;
+		result.excitation.state_probability[] = 0;
+	}
+	else if (settings.nucleus.levels.length) 
+		result.excitation = new CoupledChannels(dyn, settings.excited, settings.nucleus).run(settings.excitation);
 	result.excitation.level_probability[] *= result.transmission;
 	result.excitation.state_probability[] *= result.transmission;
 	return result;
@@ -194,103 +204,154 @@ unittest {
 	assert(isClose(integrate_cross_section(b,P), PI*(b[0]^^-2-b[$-1]^^-2), 1e-4));
 }
 
-/// results for many trajectory parameters as a table
-void scan(TrajectoryParameters[] points, const Settings settings, bool cross_section) {
-	import std.parallelism;
-	auto results = new Collision[](points.length*settings.modes.length);
-	size_t M = settings.modes.length;
-	foreach(i, ref r; taskPool.parallel(results, 1)) r = collide(points[i/M], settings.modes[i%M], settings);
+/// collisions for many trajectory parameters
+class Scan
+{
+	TrajectoryParameters[] points;
+	Collision[]            results; // [point*number of modes+mode]
+	double                 weight = 1; // for the average over the energies in a thick target
+	private const Settings settings;
+	private double[]       theta_relativistic; // calculated only if needed
 
-	// highest energy and smallest impact parameter are the most critical ones, but only if there is something left after absorption
-	size_t[] relevant;
-	foreach(i;0..points.length) if (results[i*M..(i+1)*M].any!(r => r.transmission > 1e-3)) relevant ~= i;
-	if (relevant.length) check_field_extension(points[relevant.minElement!(i => points[i].b/gamma(points[i].beta))], settings);
+	this(TrajectoryParameters[] points, const Settings settings, double weight = 1) {
+		import std.parallelism;
+		this.points   = points;
+		this.settings = settings;
+		this.weight   = weight;
+		size_t M = settings.modes.length;
+		results  = new Collision[](points.length*M);
+		foreach(i, ref r; taskPool.parallel(results, 1)) r = collide(points[i/M], settings.modes[i%M], settings, null, 1e-9);
 
-	auto levels = settings.nucleus.levels;
-	string[] names = ["E[MeV/u]", "beta", "b[fm]"];
-	foreach(mode;settings.modes) names ~= ["dmin_"~mode, "theta_cm_"~mode, "theta_lab_"~mode];
-	names ~= "theta_cm_rutherford";
-	if (settings.absorption) foreach(mode;settings.modes) names ~= "transmission_"~mode;
-	foreach(l;1..levels.length) {
-		foreach(mode;settings.modes) names ~= format("P%s_%s", l, mode);
-		names ~= format("P%s_winther_alder", l);
+		// highest energy and smallest impact parameter are the most critical ones, but only if there is something left after absorption
+		size_t[] relevant;
+		foreach(i;0..points.length) if (results[i*M..(i+1)*M].any!(r => r.transmission > 1e-3)) relevant ~= i;
+		if (relevant.length) check_field_extension(points[relevant.minElement!(i => points[i].b/gamma(points[i].beta))], settings);
 	}
-	writeln("#", names.enumerate(1).map!(n => format("%24s", format("%s:%s", n[0], n[1]))).join(" "));
-	foreach(i,tps;points) {
-		double[] row = [energy_from_beta(tps.beta), tps.beta, tps.b];
-		foreach(ref r;results[i*M..(i+1)*M]) with(r.trajectory) row ~= [dmin, theta_cm, theta_lab];
-		row ~= 2*atan(tps.a/tps.b);
-		if (settings.absorption) foreach(ref r;results[i*M..(i+1)*M]) row ~= r.transmission;
+
+	double[] b() { return points.map!(p => p.b).array; }
+	/// some quantity f(collision) for all points
+	double[] column(size_t mode, scope double delegate(ref Collision) f) {
+		double[] result;
+		foreach(i;0..points.length) result ~= f(results[i*settings.modes.length+mode]);
+		return result;
+	}
+	double[] winther_alder(size_t level) { return points.map!(p => winther_alder_probability(p, settings, cast(int)level)).array; }
+
+	private double angle(TrajectorySummary s) { return settings.cut.cm ? s.theta_cm : s.theta_lab; }
+	/// scattering angles of the relativistic mode, in the reference frame of the angular cut
+	double[] relativistic_angles() {
+		import std.parallelism;
+		if (theta_relativistic.length) return theta_relativistic;
+		theta_relativistic = new double[points.length];
+		foreach(i, ref t; taskPool.parallel(theta_relativistic, 1)) 
+			t = angle(simulate("relativistic", points[i], settings.accuracy, settings.timeframe).summary);
+		return theta_relativistic;
+	}
+	/// There is no scattering angle in a straight line, so use those of the relativistic mode.
+	double[] angles(size_t mode) {
+		return settings.modes[mode] == "straightline" ? relativistic_angles() : column(mode, (ref r) => angle(r.trajectory));
+	}
+
+	/// all results as a table
+	void print_table() {
+		size_t M    = settings.modes.length;
+		auto levels = settings.nucleus.levels;
+		string[] names = ["E[MeV/u]", "beta", "b[fm]"];
+		foreach(mode;settings.modes) names ~= ["dmin_"~mode, "theta_cm_"~mode, "theta_lab_"~mode];
+		names ~= "theta_cm_rutherford";
+		if (settings.absorption) foreach(mode;settings.modes) names ~= "transmission_"~mode;
 		foreach(l;1..levels.length) {
-			foreach(ref r;results[i*M..(i+1)*M]) row ~= r.excitation.level_probability[l];
-			row ~= winther_alder_probability(tps, settings, cast(int)l);
+			foreach(mode;settings.modes) names ~= format("P%s_%s", l, mode);
+			names ~= format("P%s_winther_alder", l);
 		}
-		writeln(" ", row.map!(x => format("%24.12g", x)).join(" "));
+		writeln("#", names.enumerate(1).map!(n => format("%24s", format("%s:%s", n[0], n[1]))).join(" "));
+		foreach(i,tps;points) {
+			double[] row = [energy_from_beta(tps.beta), tps.beta, tps.b];
+			foreach(ref r;results[i*M..(i+1)*M]) with(r.trajectory) row ~= [dmin, theta_cm, theta_lab];
+			row ~= 2*atan(tps.a/tps.b);
+			if (settings.absorption) foreach(ref r;results[i*M..(i+1)*M]) row ~= r.transmission;
+			foreach(l;1..levels.length) {
+				foreach(ref r;results[i*M..(i+1)*M]) row ~= r.excitation.level_probability[l];
+				row ~= winther_alder_probability(tps, settings, cast(int)l);
+			}
+			writeln(" ", row.map!(x => format("%24.12g", x)).join(" "));
+		}
 	}
+}
+/// weighted average of f(scan), 
+double average(Scan[] scans, scope double delegate(Scan) f) {
+	double sum = 0;
+	foreach(scan;scans) sum += scan.weight*f(scan);
+	return sum;
+}
 
-	if (!cross_section) return;
-	auto b = points.map!(p => p.b).array;
+/// cross sections for scans of the impact parameter, averaged over the energies in the target
+void report_cross_sections(Scan[] scans, const Settings settings) {
+	auto   levels = settings.nucleus.levels;
+	auto   b      = scans[0].b;
 	if (settings.absorption) {
 		writefln("# reaction cross sections in mbarn, assuming complete absorption for b < %.6g fm", b[0]);
 		foreach(m,mode;settings.modes) {
-			double[] P;
-			foreach(i;0..points.length) P ~= 1-results[i*M+m].transmission;
-			writefln("# %22s %14.6g", mode, 10*(PI*b[0]*b[0]+integrate_cross_section(b, P)));
-			if (results[m].transmission > 1e-3) 
-				stderr.writefln("Warning: %s: transmission at b=%.4g fm is still %.2g. Start at a smaller impact parameter to get correct cross sections", 
-					mode, b[0], results[m].transmission);
+			writefln("# %22s %14.6g", mode, scans.average(s => 10*(PI*b[0]*b[0]+integrate_cross_section(b, s.column(m, (ref r) => 1-r.transmission)))));
+			double T = scans.map!(s => s.results[m].transmission).maxElement;
+			if (T > 1e-3) 
+				stderr.writefln("Warning: %s: transmission at b=%.4g fm is still %.2g. Start at a smaller impact parameter to get correct cross sections", mode, b[0], T);
 		}
 	}
 	if (levels.length < 2) return;
-	writefln("# cross sections for impact parameters from %.6g to %.6g fm in mbarn%s", points[0].b, points[$-1].b,
+	writefln("# cross sections for impact parameters from %.6g to %.6g fm in mbarn%s", b[0], b[$-1],
 		settings.absorption ? " (including absorption, except for Winther/Alder)" : "");
 	foreach(l;1..levels.length) {
-		foreach(m,mode;settings.modes) {
-			double[] P;
-			foreach(i;0..points.length) P ~= results[i*M+m].excitation.level_probability[l];
-			writefln("# level %s %14s %14.6g", l, mode, 10*integrate_cross_section(b, P));
-		}
-		double[] P = points.map!(p => winther_alder_probability(p, settings, cast(int)l)).array;
-		if (!(P[0] > 0)) continue;
-		writefln("# level %s %14s %14.6g", l, "Winther/Alder", 10*integrate_cross_section(b, P));
+		foreach(m,mode;settings.modes) 
+			writefln("# level %s %14s %14.6g", l, mode, scans.average(s => 10*integrate_cross_section(b, s.column(m, (ref r) => r.excitation.level_probability[l]))));
+		if (!(scans[0].winther_alder(l)[0] > 0)) continue;
+		writefln("# level %s %14s %14.6g", l, "Winther/Alder", scans.average(s => 10*integrate_cross_section(b, s.winther_alder(l))));
 		writefln("# level %s %14s %14.6g (above b = %.6g fm, not included in the numbers above)", l, "Winther/Alder", 
-			10*winther_alder_cross_section(settings.nucleus, cast(int)l, points[$-1].beta, points[$-1].b_recoil, source_charge(points[$-1], settings)), b[$-1]);
+			scans.average(s => 10*winther_alder_cross_section(settings.nucleus, cast(int)l, s.points[$-1].beta, s.points[$-1].b_recoil, source_charge(s.points[$-1], settings))), b[$-1]);
 	}
-	if (settings.use_cut) report_cut(points, settings, results);
-	if (settings.gammas)  report_gammas(points, settings, results);
+	if (settings.use_cut) report_cut(scans, settings);
+	if (settings.gammas)  report_gammas(scans, settings);
 }
 
-/// scattering angle of all points in the relativistic mode, in the reference frame of the angular cut
-double[] relativistic_angles(TrajectoryParameters[] points, const Settings settings) {
-	import std.parallelism;
-	auto theta = new double[points.length];
-	foreach(i, ref t; taskPool.parallel(theta, 1)) {
-		auto s = simulate("relativistic", points[i], settings.accuracy, settings.timeframe).summary;
-		t = settings.cut.cm ? s.theta_cm : s.theta_lab;
+/// Cross sections for the angular range settings.cut. Winther/Alder uses the angles of the relativistic mode
+void report_cut(Scan[] scans, const Settings settings) {
+	writefln("# cross sections for projectile scattering angles from %.6g to %.6g degree (%s system) in mbarn%s", settings.cut.min*180/PI, 
+		settings.cut.max*180/PI, settings.cut.cm ? "cm" : "lab", settings.absorption ? " (including absorption, except for Winther/Alder)" : "");
+	foreach(l;1..settings.nucleus.levels.length) {
+		void print(string name, scope double[] delegate(Scan) P, scope double[] delegate(Scan) theta) {
+			double sum = 0, b_min, b_max;
+			bool   problem = false;
+			foreach(s;scans) {
+				auto r = integrate_with_cut(s.b, P(s), theta(s), settings.cut);
+				sum += s.weight*10*r.integral;
+				if (r.truncated || isNaN(r.b_min)) problem = true;
+				if (!isNaN(r.b_min)) {
+					b_min = isNaN(b_min) ? r.b_min : fmin(b_min, r.b_min);
+					b_max = isNaN(b_max) ? r.b_max : fmax(b_max, r.b_max);
+				}
+			}
+			if (isNaN(b_min)) writefln("# level %s %14s %14.6g (no impact parameter of the scan has such an angle)", l, name, 0.0);
+			else              writefln("# level %s %14s %14.6g (b = %.6g to %.6g fm)", l, name, sum, b_min, b_max);
+			if (problem) stderr.writefln("Warning: level %s, %s: range of impact parameters is too small for these angles", l, name);
+		}
+		foreach(m,mode;settings.modes) print(mode, s => s.column(m, (ref r) => r.excitation.level_probability[l]), s => s.angles(m));
+		if (scans[0].winther_alder(l)[0] > 0) print("Winther/Alder", s => s.winther_alder(l), s => s.relativistic_angles);
 	}
-	return theta;
 }
 
 /// gamma ray yields and angular distributions for the angular range of --theta or for all impact parameters of the scan
-void report_gammas(TrajectoryParameters[] points, const Settings settings, Collision[] results) {
-	size_t M = settings.modes.length;
-	auto   b = points.map!(p => p.b).array;
-	double beta = !isNaN(settings.gamma_beta) ? settings.gamma_beta : settings.excited == 0 ? points[0].beta : 0;
-	double[] theta_rel;
-	if (settings.use_cut && settings.modes.canFind("straightline")) theta_rel = relativistic_angles(points, settings);
+void report_gammas(Scan[] scans, const Settings settings) {
+	double beta = 0; // target
+	if (settings.excited == 0)       beta = settings.use_target ? beta_from_energy(settings.target.E_out) : scans[0].points[0].beta;
+	if (!isNaN(settings.gamma_beta)) beta = settings.gamma_beta;
 
 	writefln("# gamma rays for %s, nucleus with velocity beta = %.6g", settings.use_cut ? "the scattering angles above" : "all impact parameters of the scan", beta);
 	foreach(m,mode;settings.modes) {
-		double[] theta, sigma; // sigma [mb] for each magnetic substate
-		foreach(i,p;points) if (settings.use_cut) {
-			auto s = results[i*M+m].trajectory;
-			theta ~= mode == "straightline" ? theta_rel[i] : settings.cut.cm ? s.theta_cm : s.theta_lab;
-		}
-		foreach(s;0..results[m].excitation.state_probability.length) {
-			double[] P;
-			foreach(i;0..points.length) P ~= results[i*M+m].excitation.state_probability[s];
-			sigma ~= 10*(settings.use_cut ? integrate_with_cut(b, P, theta, settings.cut).integral : integrate_cross_section(b, P));
-		}
+		double[] sigma; // [mb] for each magnetic substate
+		foreach(state;0..scans[0].results[m].excitation.state_probability.length) sigma ~= scans.average((s) {
+			auto P = s.column(m, (ref r) => r.excitation.state_probability[state]);
+			return 10*(settings.use_cut ? integrate_with_cut(s.b, P, s.angles(m), settings.cut).integral : integrate_cross_section(s.b, P));
+		});
 		auto lines = gamma_decay(settings.nucleus, sigma);
 		foreach(l;1..settings.nucleus.levels.length) if (!lines.canFind!(line => line.from == l))
 			stderr.writefln("Warning: level %s has no gamma decay, because there is no matrix element to a lower level", l);
@@ -299,42 +360,20 @@ void report_gammas(TrajectoryParameters[] points, const Settings settings, Colli
 			writefln("# gamma %s->%s %s: %.6g MeV, %.6g mb, lifetime of level %s %.4g ps%s%s", line.from, line.to, mode, line.energy, line.yield, line.from, lifetime, 
 				isNaN(line.delta) ? "" : format(", mixing ratio %.4g", line.delta),
 				line.a[1..$].enumerate(1).map!(a => format(", a%s = %.5f", 2*a[0], a[1])).join);
+			if (settings.use_target && settings.excited == 0) 
+				writefln("#   about %.2g%% of these nuclei decay inside of the target", 100*(1-exp(-settings.target.time_from_center/(lifetime*gamma(beta)))));
 			foreach(t;settings.gamma_angles) 
 				writefln("#   at %6.2f degree: %10.6g MeV %12.6g mb/sr", t*180/PI, line.energy_lab(t,beta), line.yield*line.distribution_lab(t,beta)/(4*PI));
 		}
 	}
 }
 
-/+ Cross sections for the angular range settings.cut. Every mode uses its own scattering angles. There is no 
- + scattering angle in a straight line, so straightline and Winther/Alder use those of the relativistic mode.
- +/
-void report_cut(TrajectoryParameters[] points, const Settings settings, Collision[] results) {
-	size_t M = settings.modes.length;
-	auto   b = points.map!(p => p.b).array;
-	double angle(TrajectorySummary s) { return settings.cut.cm ? s.theta_cm : s.theta_lab; }
-
-	auto theta_rel = relativistic_angles(points, settings);
-
-	writefln("# cross sections for projectile scattering angles from %.6g to %.6g degree (%s system) in mbarn%s", settings.cut.min*180/PI, 
-		settings.cut.max*180/PI, settings.cut.cm ? "cm" : "lab", settings.absorption ? " (including absorption, except for Winther/Alder)" : "");
-	foreach(l;1..settings.nucleus.levels.length) {
-		void print(string name, const double[] P, const double[] theta) {
-			auto r = integrate_with_cut(b, P, theta, settings.cut);
-			if (isNaN(r.b_min)) writefln("# level %s %14s %14.6g (no impact parameter of the scan has such an angle)", l, name, 0.0);
-			else                writefln("# level %s %14s %14.6g (b = %.6g to %.6g fm)", l, name, 10*r.integral, r.b_min, r.b_max);
-			if (r.truncated || isNaN(r.b_min)) 
-				stderr.writefln("Warning: level %s, %s: range of impact parameters is too small for these angles", l, name);
-		}
-		foreach(m,mode;settings.modes) {
-			double[] P, theta;
-			foreach(i;0..points.length) {
-				P     ~= results[i*M+m].excitation.level_probability[l];
-				theta ~= mode == "straightline" ? theta_rel[i] : angle(results[i*M+m].trajectory);
-			}
-			print(mode, P, theta);
-		}
-		double[] P = points.map!(p => winther_alder_probability(p, settings, cast(int)l)).array;
-		if (P[0] > 0) print("Winther/Alder", P, theta_rel);
+void report_target(const Settings settings) {
+	with(settings.target) {
+		writefln("# target thickness %.6g mg/cm^2: energy %.6g MeV/u in front, %.6g MeV/u in the center, %.6g MeV/u behind the target%s", 
+			thickness, E_in, energy(thickness/2), E_out, scale == 1 ? "" : format(" (stopping power multiplied with %.4f)", scale));
+		writefln("# all cross sections are averages over the target. Multiply cross sections in mbarn with %.6g to get the number per projectile", nuclei_per_mbarn);
+		writefln("# not included: multiple scattering in the target, sigma = %.3g degree (projected on a plane)", multiple_scattering*180/PI);
 	}
 }
 /// logarithmic spacing 
@@ -358,7 +397,7 @@ int main(string[] args) {
 		string[] levels, matrix_elements, absorption_terms, densities;
 		string theta_range, gamma_angles, theta_frame = "lab";
 		bool   compare, no_recoil;
-		double E, Emax, bmax;
+		double E, Emax, bmax, thickness, exit_energy;
 		int    steps = 50;
 
 		Settings settings;
@@ -391,6 +430,8 @@ int main(string[] args) {
 				"gamma", "with --bmax: print gamma ray yields and angular distributions, using the given matrix elements", &settings.gammas,
 				"gamma-angles", "same as --gamma, and print cross sections and energies in the laboratory for these angles relative to the beam [degree], e.g. 30,90,150", &gamma_angles,
 				"gamma-beta", "velocity v/c of the nucleus when it emits the gamma ray (default: beam velocity for the projectile, 0 for the target)", &settings.gamma_beta,
+				"thickness", "with --bmax: average over the energy loss in a target with this thickness [mg/cm^2]", &thickness,
+				"exit-energy", "projectile energy behind the target [MeV/u], replaces the calculated energy loss", &exit_energy,
 				"steps", "number of points in a scan", &steps,
 				"trajectory", "write trajectories (x1 y1 x2 y2) into this file. Written to stdout if no level is given", &settings.trajectory_file,
 				"timeframe", "simulate from -timeframe to timeframe [zs]", &settings.timeframe,
@@ -458,6 +499,13 @@ int main(string[] args) {
 			throw new Exception("--gamma needs a scan of the impact parameter (--bmax) and at least two levels");
 		if (!isNaN(settings.gamma_beta) && !(settings.gamma_beta >= 0 && settings.gamma_beta < 1)) throw new Exception("--gamma-beta has to be between 0 and 1");
 
+		if (!isNaN(thickness)) {
+			if (isNaN(bmax)) throw new Exception("--thickness needs a scan of the impact parameter (--bmax)");
+			settings.use_target = true;
+			with(traj_pars) settings.target = ThickTarget(Ap, Zp, At, Zt, thickness, energy_from_beta(beta), exit_energy);
+		}
+		else if (!isNaN(exit_energy)) throw new Exception("--exit-energy needs --thickness");
+
 		// run the simulation
 		if (!isNaN(Emax) || !isNaN(bmax)) {
 			TrajectoryParameters[] points;
@@ -467,7 +515,22 @@ int main(string[] args) {
 				if (isNaN(bmax)) points[$-1].beta = beta_from_energy(x);
 				else             points[$-1].b    = x;
 			}
-			scan(points, settings, !isNaN(bmax));
+			if (settings.use_target) {
+				Scan[] scans;
+				foreach(slice;settings.target.slices) {
+					auto p = points.dup;
+					foreach(ref x;p) x.beta = beta_from_energy(slice[0]);
+					scans ~= new Scan(p, settings, slice[1]);
+				}
+				foreach(s;scans) { s.print_table(); writeln("\n"); }
+				report_target(settings);
+				report_cross_sections(scans, settings);
+			}
+			else {
+				auto s = new Scan(points, settings);
+				s.print_table();
+				if (!isNaN(bmax)) report_cross_sections([s], settings);
+			}
 		}
 		else if (levels.length == 0 && !compare && !settings.absorption && settings.trajectory_file.length == 0) 
 			collide(traj_pars, mode, settings, "-"); // only the trajectory
