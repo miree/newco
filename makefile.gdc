@@ -1,11 +1,12 @@
 CFLAGS = `pkg-config gsl --cflags`
 LDFLAGS = `pkg-config gsl --libs`
+SOURCES = newco.d kinematics.d trajectory.d dynamics.d multipole.d winther_alder.d excitation.d
 
 %.i: %.c
 	gcc $(CFLAGS) -E $< > $@
 
-newco: newco.d gsl_import.i 
-	gdc $(CFLAGS) -o $@ $+ $(LDFLAGS)
+newco: $(SOURCES) gsl_import.i 
+	gdc -O2 $(CFLAGS) -o $@ $+ $(LDFLAGS)
 #	gdc $(CFLAGS) -pie -Os -s -o $@ $+ $(LDFLAGS)
 
 clean:

@@ -1,5 +1,5 @@
-newco: newco.d gsl_import.c
-	ldc -i newco.d 
+newco: *.d gsl_import.c gdc_importc.h
+	ldc2 -O -i newco.d -of=newco
 
 clean:
 	rm -f *.i *.o newco
