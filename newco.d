@@ -146,7 +146,7 @@ struct TrajectoryParameters
 {
 	int    Ap,At;   // atomic number of projectile and target 
 	int    Zp,Zt;   // atomic number of projectile and target
-	double beta, b; // beta=v/c and impact parameter of the projectile 
+	double beta, b; // beta=v/c and impact parameter of the projectile in fm (femtometers)
 }
 
 /+ An explicitly calculated supporting point
@@ -405,8 +405,9 @@ int newco(TrajectoryParameters traj_pars, string mode) {
 	import std.algorithm, std.range;
 	foreach(points; zip(trajectories[0],trajectories[1])) {
 		import std.stdio;
-		writeln(points[0].x[0], " ", points[0].y[0], " ", 
-		        points[1].x[0], " ", points[1].y[0]);
+		writefln("%15f %15f %15f %15f", 
+					points[0].x[0], points[0].y[0], 
+					points[1].x[0], points[1].y[0]);
 	}
 
 	return 0;
@@ -434,7 +435,7 @@ int main(string[] args) {
 				"At", "mass number of target",       &At,
 				"Zt", "charge number of target",     &Zt,
 				"v|beta", "projectile velocity v/c",     &beta,
-				"b|ipar", "projectile impact parameter", &b
+				"b|ipar", "projectile impact parameter [fm]", &b
 				);
 			if(getopt_result.helpWanted) {
 				defaultGetoptPrinter("newco - nuclear colision simulator\n",
