@@ -53,3 +53,6 @@ The unit tests compare with exact results:
 Rutherford scattering, relativistic scattering in a fixed Coulomb field, the amplitudes of 
 Winther/Alder for E1-E3 and M1-M3 on a straight line, Lorentz invariance (lab and cm system give the same population of magnetic substates), 
 relativistic -> classical with deviation ~ beta^2 at low energy, relativistic -> Winther/Alder with deviation ~ 1/gamma at high energy.
+
+`examples/validate_orbital_integrals.py` (needs numpy and scipy) compares with published orbital integrals for E2 excitation and
+with a first order calculation on the exact relativistic orbit around an infinitely heavy target.
