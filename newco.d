@@ -18,6 +18,7 @@ import excitation;
 import absorption;
 import folding;
 import angular_cut;
+import decay;
 
 /// everything that can be configured on the command line, except the trajectory parameters
 struct Settings
@@ -31,6 +32,9 @@ struct Settings
 	AbsorptivePotential absorption; // null if there is none
 	bool       use_cut = false; // print cross sections also for a limited range of scattering angles
 	AngularCut cut;
+	bool       gammas = false; // print gamma ray yields and angular distributions
+	double[]   gamma_angles;   // [rad]
+	double     gamma_beta;     // velocity of the nucleus at the time of the decay, nan for the default
 	bool     substates = false;
 	string   trajectory_file;
 }
@@ -253,19 +257,63 @@ void scan(TrajectoryParameters[] points, const Settings settings, bool cross_sec
 			10*winther_alder_cross_section(settings.nucleus, cast(int)l, points[$-1].beta, points[$-1].b_recoil, source_charge(points[$-1], settings)), b[$-1]);
 	}
 	if (settings.use_cut) report_cut(points, settings, results);
+	if (settings.gammas)  report_gammas(points, settings, results);
+}
+
+/// scattering angle of all points in the relativistic mode, in the reference frame of the angular cut
+double[] relativistic_angles(TrajectoryParameters[] points, const Settings settings) {
+	import std.parallelism;
+	auto theta = new double[points.length];
+	foreach(i, ref t; taskPool.parallel(theta, 1)) {
+		auto s = simulate("relativistic", points[i], settings.accuracy, settings.timeframe).summary;
+		t = settings.cut.cm ? s.theta_cm : s.theta_lab;
+	}
+	return theta;
+}
+
+/// gamma ray yields and angular distributions for the angular range of --theta or for all impact parameters of the scan
+void report_gammas(TrajectoryParameters[] points, const Settings settings, Collision[] results) {
+	size_t M = settings.modes.length;
+	auto   b = points.map!(p => p.b).array;
+	double beta = !isNaN(settings.gamma_beta) ? settings.gamma_beta : settings.excited == 0 ? points[0].beta : 0;
+	double[] theta_rel;
+	if (settings.use_cut && settings.modes.canFind("straightline")) theta_rel = relativistic_angles(points, settings);
+
+	writefln("# gamma rays for %s, nucleus with velocity beta = %.6g", settings.use_cut ? "the scattering angles above" : "all impact parameters of the scan", beta);
+	foreach(m,mode;settings.modes) {
+		double[] theta, sigma; // sigma [mb] for each magnetic substate
+		foreach(i,p;points) if (settings.use_cut) {
+			auto s = results[i*M+m].trajectory;
+			theta ~= mode == "straightline" ? theta_rel[i] : settings.cut.cm ? s.theta_cm : s.theta_lab;
+		}
+		foreach(s;0..results[m].excitation.state_probability.length) {
+			double[] P;
+			foreach(i;0..points.length) P ~= results[i*M+m].excitation.state_probability[s];
+			sigma ~= 10*(settings.use_cut ? integrate_with_cut(b, P, theta, settings.cut).integral : integrate_cross_section(b, P));
+		}
+		auto lines = gamma_decay(settings.nucleus, sigma);
+		foreach(l;1..settings.nucleus.levels.length) if (!lines.canFind!(line => line.from == l))
+			stderr.writefln("Warning: level %s has no gamma decay, because there is no matrix element to a lower level", l);
+		foreach(line;lines) {
+			double lifetime = NatureConstants.hbar/lines.filter!(x => x.from == line.from).map!(x => x.width).sum*1e-9; // [ps]
+			writefln("# gamma %s->%s %s: %.6g MeV, %.6g mb, lifetime of level %s %.4g ps%s%s", line.from, line.to, mode, line.energy, line.yield, line.from, lifetime, 
+				isNaN(line.delta) ? "" : format(", mixing ratio %.4g", line.delta),
+				line.a[1..$].enumerate(1).map!(a => format(", a%s = %.5f", 2*a[0], a[1])).join);
+			foreach(t;settings.gamma_angles) 
+				writefln("#   at %6.2f degree: %10.6g MeV %12.6g mb/sr", t*180/PI, line.energy_lab(t,beta), line.yield*line.distribution_lab(t,beta)/(4*PI));
+		}
+	}
 }
 
 /+ Cross sections for the angular range settings.cut. Every mode uses its own scattering angles. There is no 
  + scattering angle in a straight line, so straightline and Winther/Alder use those of the relativistic mode.
  +/
 void report_cut(TrajectoryParameters[] points, const Settings settings, Collision[] results) {
-	import std.parallelism;
 	size_t M = settings.modes.length;
 	auto   b = points.map!(p => p.b).array;
 	double angle(TrajectorySummary s) { return settings.cut.cm ? s.theta_cm : s.theta_lab; }
 
-	auto theta_rel = new double[points.length];
-	foreach(i, ref t; taskPool.parallel(theta_rel, 1)) t = angle(simulate("relativistic", points[i], settings.accuracy, settings.timeframe).summary);
+	auto theta_rel = relativistic_angles(points, settings);
 
 	writefln("# cross sections for projectile scattering angles from %.6g to %.6g degree (%s system) in mbarn%s", settings.cut.min*180/PI, 
 		settings.cut.max*180/PI, settings.cut.cm ? "cm" : "lab", settings.absorption ? " (including absorption, except for Winther/Alder)" : "");
@@ -308,7 +356,7 @@ int main(string[] args) {
 		string projectile, target; // these allow input of isotopes in the form 208Pb or Pb-208
 		string excite = "projectile";
 		string[] levels, matrix_elements, absorption_terms, densities;
-		string theta_range, theta_frame = "lab";
+		string theta_range, gamma_angles, theta_frame = "lab";
 		bool   compare, no_recoil;
 		double E, Emax, bmax;
 		int    steps = 50;
@@ -340,6 +388,9 @@ int main(string[] args) {
 				"bmax", "scan impact parameters from --ipar to this value [fm] and calculate the cross section", &bmax,
 				"theta", "with --bmax: calculate cross sections also for this range of projectile scattering angles min:max [degree]", &theta_range,
 				"theta-frame", "angles of --theta are in this system: lab|cm", &theta_frame,
+				"gamma", "with --bmax: print gamma ray yields and angular distributions, using the given matrix elements", &settings.gammas,
+				"gamma-angles", "same as --gamma, and print cross sections and energies in the laboratory for these angles relative to the beam [degree], e.g. 30,90,150", &gamma_angles,
+				"gamma-beta", "velocity v/c of the nucleus when it emits the gamma ray (default: beam velocity for the projectile, 0 for the target)", &settings.gamma_beta,
 				"steps", "number of points in a scan", &steps,
 				"trajectory", "write trajectories (x1 y1 x2 y2) into this file. Written to stdout if no level is given", &settings.trajectory_file,
 				"timeframe", "simulate from -timeframe to timeframe [zs]", &settings.timeframe,
@@ -398,6 +449,14 @@ int main(string[] args) {
 			settings.use_cut = true;
 			settings.cut     = AngularCut.parse(theta_range, theta_frame);
 		}
+
+		if (gamma_angles.length) {
+			settings.gammas       = true;
+			settings.gamma_angles = gamma_angles.split(',').map!(x => double(x.to!double*PI/180)).array;
+		}
+		if (settings.gammas && (isNaN(bmax) || levels.length < 2)) 
+			throw new Exception("--gamma needs a scan of the impact parameter (--bmax) and at least two levels");
+		if (!isNaN(settings.gamma_beta) && !(settings.gamma_beta >= 0 && settings.gamma_beta < 1)) throw new Exception("--gamma-beta has to be between 0 and 1");
 
 		// run the simulation
 		if (!isNaN(Emax) || !isNaN(bmax)) {

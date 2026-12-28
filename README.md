@@ -66,6 +66,16 @@ parameters of the scan have to cover these angles, otherwise there is a warning.
 `straightline` and Winther/Alder use the relation between b and angle from the relativistic trajectories. 
 Angular resolution, beam divergence and scattering in the target are not included. 
 
+# Gamma rays
+`--gamma` (together with `--bmax`) prints yield, lifetime and angular distribution W = 1 + a2 P2(cos(theta)) + a4 P4(cos(theta)) + ... of all
+gamma rays, for the angular range of `--theta` if there is one. theta is relative to the beam in the rest frame of the nucleus. 
+`--gamma-angles 30,90,150` prints also energy and cross section in the laboratory at these angles, where the nucleus moves with 
+the beam velocity (projectile) or is at rest (target), or has the velocity `--gamma-beta`.
+
+Branching ratios, mixing ratios (E2/M1 sign: delta = 0.835 E[MeV] <E2>[eb]/<M1>[muN]) and feeding from higher levels follow from the matrix 
+elements given with `--me`, so all relevant ones are needed. Not included: internal conversion, deorientation by hyperfine 
+fields (reduces a2, a4 for ions in vacuum), decay of level 0, and the angle between scattered nucleus and beam.
+
 # Physics
 * **Retarded positions** (`trajectory.d`): the supporting point where the world-line crosses the past light cone is
   searched starting from the previous result, then Newton's method is used on the spline between two points.
