@@ -64,7 +64,10 @@ This is not good for light nuclei and has no neutron skin. Use better densities,
 in the laboratory system or with `--theta-frame cm` in the center of mass system. All azimuthal angles are included. The impact 
 parameters of the scan have to cover these angles, otherwise there is a warning. Straight lines have no scattering angle, so 
 `straightline` and Winther/Alder use the relation between b and angle from the relativistic trajectories. 
-Angular resolution, beam divergence and scattering in the target are not included. 
+
+`--theta-resolution` is the sigma [degree], projected on a plane, of the measured angle: detector resolution and beam divergence. With 
+`--thickness`, multiple scattering in the target (Highland formula, only the Gaussian part) is added to this, if there 
+is no `--no-multiple-scattering`. This is only possible for laboratory angles.
 
 # Gamma rays
 `--gamma` (together with `--bmax`) prints yield, lifetime and angular distribution W = 1 + a2 P2(cos(theta)) + a4 P4(cos(theta)) + ... of all
@@ -83,8 +86,7 @@ and Lindhard-Sorensen corrections. It agrees with the NIST tables for protons wi
 with data for heavy ions. If the energy behind the target is known, give it with `--exit-energy`. 
 
 The gamma rays of the projectile are then emitted with the velocity behind the target. The fraction of decays inside of the target
-is printed, `--gamma-beta` changes the velocity. Multiple scattering is not included, only its width is printed. It should be small compared 
-to the angular range of `--theta`.
+is printed, `--gamma-beta` changes the velocity.
 
 # Physics
 * **Retarded positions** (`trajectory.d`): the supporting point where the world-line crosses the past light cone is

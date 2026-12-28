@@ -38,6 +38,7 @@ struct Settings
 	double     gamma_beta;     // velocity of the nucleus at the time of the decay, nan for the default
 	bool        use_target = false; // average over the energy loss in a thick target
 	ThickTarget target;
+	bool        multiple_scattering = false; // is included in cut.resolution
 	bool     substates = false;
 	string   trajectory_file;
 }
@@ -317,6 +318,7 @@ void report_cross_sections(Scan[] scans, const Settings settings) {
 void report_cut(Scan[] scans, const Settings settings) {
 	writefln("# cross sections for projectile scattering angles from %.6g to %.6g degree (%s system) in mbarn%s", settings.cut.min*180/PI, 
 		settings.cut.max*180/PI, settings.cut.cm ? "cm" : "lab", settings.absorption ? " (including absorption, except for Winther/Alder)" : "");
+	if (settings.cut.resolution > 0) writefln("# including an angular resolution of sigma = %.3g degree (projected on a plane)", settings.cut.resolution*180/PI);
 	foreach(l;1..settings.nucleus.levels.length) {
 		void print(string name, scope double[] delegate(Scan) P, scope double[] delegate(Scan) theta) {
 			double sum = 0, b_min, b_max;
@@ -330,7 +332,7 @@ void report_cut(Scan[] scans, const Settings settings) {
 					b_max = isNaN(b_max) ? r.b_max : fmax(b_max, r.b_max);
 				}
 			}
-			if (isNaN(b_min)) writefln("# level %s %14s %14.6g (no impact parameter of the scan has such an angle)", l, name, 0.0);
+			if (isNaN(b_min)) writefln("# level %s %14s %14.6g (no impact parameter of the scan has such an angle)", l, name, sum);
 			else              writefln("# level %s %14s %14.6g (b = %.6g to %.6g fm)", l, name, sum, b_min, b_max);
 			if (problem) stderr.writefln("Warning: level %s, %s: range of impact parameters is too small for these angles", l, name);
 		}
@@ -373,7 +375,8 @@ void report_target(const Settings settings) {
 		writefln("# target thickness %.6g mg/cm^2: energy %.6g MeV/u in front, %.6g MeV/u in the center, %.6g MeV/u behind the target%s", 
 			thickness, E_in, energy(thickness/2), E_out, scale == 1 ? "" : format(" (stopping power multiplied with %.4f)", scale));
 		writefln("# all cross sections are averages over the target. Multiply cross sections in mbarn with %.6g to get the number per projectile", nuclei_per_mbarn);
-		writefln("# not included: multiple scattering in the target, sigma = %.3g degree (projected on a plane)", multiple_scattering*180/PI);
+		writefln("# multiple scattering in the target: sigma = %.3g degree (projected on a plane), %s", multiple_scattering*180/PI, 
+			settings.use_cut && settings.multiple_scattering ? "included in the angular resolution" : "not included");
 	}
 }
 /// logarithmic spacing 
@@ -396,8 +399,8 @@ int main(string[] args) {
 		string excite = "projectile";
 		string[] levels, matrix_elements, absorption_terms, densities;
 		string theta_range, gamma_angles, theta_frame = "lab";
-		bool   compare, no_recoil;
-		double E, Emax, bmax, thickness, exit_energy;
+		bool   compare, no_recoil, no_multiple_scattering;
+		double E, Emax, bmax, thickness, exit_energy, resolution = 0;
 		int    steps = 50;
 
 		Settings settings;
@@ -427,6 +430,8 @@ int main(string[] args) {
 				"bmax", "scan impact parameters from --ipar to this value [fm] and calculate the cross section", &bmax,
 				"theta", "with --bmax: calculate cross sections also for this range of projectile scattering angles min:max [degree]", &theta_range,
 				"theta-frame", "angles of --theta are in this system: lab|cm", &theta_frame,
+				"theta-resolution", "sigma of the measured scattering angle [degree], projected on a plane (detector resolution and beam divergence, without multiple scattering)", &resolution,
+				"no-multiple-scattering", "with --thickness and --theta: don't include multiple scattering in the angular resolution", &no_multiple_scattering,
 				"gamma", "with --bmax: print gamma ray yields and angular distributions, using the given matrix elements", &settings.gammas,
 				"gamma-angles", "same as --gamma, and print cross sections and energies in the laboratory for these angles relative to the beam [degree], e.g. 30,90,150", &gamma_angles,
 				"gamma-beta", "velocity v/c of the nucleus when it emits the gamma ray (default: beam velocity for the projectile, 0 for the target)", &settings.gamma_beta,
@@ -505,6 +510,14 @@ int main(string[] args) {
 			with(traj_pars) settings.target = ThickTarget(Ap, Zp, At, Zt, thickness, energy_from_beta(beta), exit_energy);
 		}
 		else if (!isNaN(exit_energy)) throw new Exception("--exit-energy needs --thickness");
+		if (!(resolution >= 0 && resolution < 60)) throw new Exception("--theta-resolution has to be between 0 and 60 degree");
+		if (resolution > 0 && !settings.use_cut)   throw new Exception("--theta-resolution needs --theta");
+		if (resolution > 0 && settings.cut.cm)     throw new Exception("--theta-resolution is only possible for laboratory angles");
+		if (settings.use_cut && settings.use_target && !no_multiple_scattering) {
+			if (settings.cut.cm) stderr.writeln("Warning: multiple scattering is only included for laboratory angles");
+			else settings.multiple_scattering = true;
+		}
+		settings.cut.resolution = hypot(resolution*PI/180, settings.multiple_scattering ? settings.target.multiple_scattering : 0.0);
 
 		// run the simulation
 		if (!isNaN(Emax) || !isNaN(bmax)) {

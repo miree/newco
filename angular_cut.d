@@ -8,6 +8,32 @@ struct AngularCut
 {
 	double min = 0, max = PI; // [rad]
 	bool   cm = false;        // angles are in the center of mass system instead of the laboratory system
+	double resolution = 0;    // sigma of the measured angle, projected on a plane [rad]
+
+	/+ Probability that a particle with the angle theta is measured inside of the cut. 
+	 + The measured directions n' have a Fisher distribution ~ exp(n*n'/resolution^2) around the direction n. This is the 
+	 + equivalent of a two dimensional Gaussian on a sphere.
+	 +/
+	double acceptance(double theta) const {
+		if (resolution == 0) return theta >= min && theta <= max ? 1 : 0;
+		import gsl_import : gsl_sf_bessel_I0_scaled;
+		import multipole : gauss_legendre;
+		static double[] x, w; // thread local
+		if (x.length == 0) {
+			x = new double[40];
+			w = new double[40];
+			gauss_legendre(x, w);
+		}
+		double kappa = 1/resolution^^2;
+		double t1 = fmax(min, theta-8*resolution), t2 = fmin(max, theta+8*resolution), sum = 0;
+		if (t2 <= t1) return 0;
+		foreach(i;0..x.length) {
+			double t = (t1+t2)/2 + (t2-t1)/2*x[i];
+			// exp(kappa*(n*n'-1)), averaged over the azimuthal angle
+			sum += (t2-t1)/2*w[i] * sin(t)*exp(-2*kappa*sin((t-theta)/2)^^2)*gsl_sf_bessel_I0_scaled(kappa*sin(t)*sin(theta));
+		}
+		return sum*kappa/(1-exp(-2*kappa));
+	}
 
 	/// parse something like "0.5:3.2" [degree]
 	static AngularCut parse(string s, string frame) {
@@ -24,7 +50,7 @@ struct AngularCut
 struct CutResult
 {
 	double integral = 0;         // int 2*pi*b*P db over all b with an accepted angle
-	double b_min, b_max;         // range of accepted impact parameters, nan if there are none
+	double b_min, b_max;         // range of accepted impact parameters (without resolution), nan if there are none
 	bool   truncated = false;    // a relevant part of the integral is outside of the given impact parameters
 }
 
@@ -64,13 +90,22 @@ CutResult integrate_with_cut(const double[] b, const double[] P, const double[] 
 			if (s2 <= s1) continue;
 		}
 		double xa = x1+s1*(x2-x1), xb = fmin(x1+s2*(x2-x1), x[$-1]);
-		result.integral += gsl_spline_eval_integ(sf, xa, xb, null);
+		if (cut.resolution == 0) result.integral += gsl_spline_eval_integ(sf, xa, xb, null);
 		if (isNaN(result.b_min)) result.b_min = exp(xa);
 		result.b_max = exp(xb);
 	}
+	if (cut.resolution > 0) {
+		// Simpson rule, the acceptance is a smooth function here
+		enum int sub = 10;
+		foreach(i;0..n-1) foreach(k;0..sub+1) {
+			double t = fmin(x[i]+(x[i+1]-x[i])*k/sub, x[$-1]);
+			result.integral += (x[i+1]-x[i])/sub/3 * (k == 0 || k == sub ? 1 : k%2 ? 4 : 2) 
+				* gsl_spline_eval(sf, t, null) * cut.acceptance(exp(gsl_spline_eval(st, t, null)));
+		}
+	}
 	// the integrand at the ends of the scan has to be small, unless these angles are not accepted
 	double limit = 1e-3*result.integral;
-	foreach(i;[size_t(0),n-1]) if (theta[i] >= cut.min && theta[i] <= cut.max && f[i] > limit) result.truncated = true;
+	foreach(i;[size_t(0),n-1]) if (f[i]*cut.acceptance(theta[i]) > limit) result.truncated = true;
 	return result;
 }
 
@@ -113,4 +148,22 @@ unittest {
 	assert(isClose(cut.min, PI/360) && isClose(cut.max, PI/2) && cut.cm);
 	foreach(s;["1","2:1","-1:3","1:200"]) assertThrown(AngularCut.parse(s,"lab"));
 	assertThrown(AngularCut.parse("1:2","foo"));
+}
+unittest { // angular resolution
+	// known result for theta=0, small resolution, and isotropic particles: the accepted solid angle doesn't change
+	foreach(s;[0.005,0.1,0.7]) {
+		auto cut = AngularCut(0.2, 0.9, false, s);
+		double kappa = 1/(s*s);
+		assert(isClose(cut.acceptance(0), (exp(kappa*(cos(0.2)-1))-exp(kappa*(cos(0.9)-1)))/(1-exp(-2*kappa)), 1e-8, 1e-12));
+		double sum = 0;
+		enum int N = 4000;
+		foreach(i;0..N) { double t = PI*(i+0.5)/N; sum += PI/N*sin(t)*cut.acceptance(t); }
+		assert(isClose(sum, cos(0.2)-cos(0.9), 1e-6));
+	}
+	assert(isClose(AngularCut(0.2,0.9,false,0.005).acceptance(0.5), 1, 1e-9) && isClose(AngularCut(0.2,0.9,false,0.001).acceptance(0.2), 0.5, 1e-2));
+	// very good resolution gives the sharp cut
+	import std.array;
+	auto b = logarithmic(5, 500, 60);
+	auto theta = b.map!(b => 2*atan(0.3/b)).array, P = b.map!(b => exp(-b/20)).array;
+	assert(isClose(integrate_with_cut(b, P, theta, AngularCut(0.01,0.05,false,3e-4)).integral, integrate_with_cut(b, P, theta, AngularCut(0.01,0.05)).integral, 2e-3));
 }
