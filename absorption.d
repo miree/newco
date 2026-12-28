@@ -17,6 +17,7 @@ module absorption;
 import std.math;
 import kinematics;
 import dynamics;
+import folding;
 
 /// a contribution to W(r) [MeV], r in [fm]
 interface PotentialShape
@@ -94,6 +95,7 @@ class TabulatedPotential : PotentialShape
 class AbsorptivePotential
 {
 	PotentialShape[] terms;
+	FoldingPotential folding; // an additional term that depends on the energy, null if not used
 
 	/+ Add a term, given in one of these forms:
 	 +   ws:W0:R:a     volume Woods-Saxon
@@ -111,16 +113,14 @@ class AbsorptivePotential
 			throw new Exception("absorption has to be given as ws:W0:R:a, wsd:W0:R:a, or file:NAME, not " ~ description);
 		terms ~= new WoodsSaxon(parts[1].to!double, parts[2].to!double, parts[3].to!double, parts[0] == "wsd");
 	}
-	double opCall(double r) const {
-		double sum = 0;
-		foreach(term;terms) sum += term(r);
-		return sum;
-	}
 }
 
 /// probability that no nuclear reaction happens
 double transmission(CollisionDynamics dyn, const AbsorptivePotential W) {
-	if (W is null || W.terms.length == 0) return 1;
+	if (W is null) return 1;
+	const(PotentialShape)[] terms = W.terms;
+	if (W.folding) terms ~= W.folding.potential(energy_from_beta(dyn.tps.beta), dyn.closing_velocity_cm);
+	if (terms.length == 0) return 1;
 	/+ Substitution t = L/v*sinh(s): steps are small compared to the diffuseness when the nuclei are close, 
 	 + and increase with distance. The trapezoidal rule converges very fast here.
 	 +/
@@ -128,7 +128,10 @@ double transmission(CollisionDynamics dyn, const AbsorptivePotential W) {
 	double L  = fmax(dyn.separation_cm(t0), 5), v = dyn.closing_velocity_cm();
 	enum   N  = 1000;
 	double h  = asinh(300/L)/N, sum = 0; // up to a distance of at least 300 fm
-	foreach(i;-N..N+1) sum += h*cosh(i*h)*W(dyn.separation_cm(t0+L/v*sinh(i*h)));
+	foreach(i;-N..N+1) {
+		double r = dyn.separation_cm(t0+L/v*sinh(i*h));
+		foreach(term;terms) sum += h*cosh(i*h)*term(r);
+	}
 	return exp(-2/NatureConstants.hbar*sum*L/v);
 }
 
@@ -173,4 +176,15 @@ unittest { // shapes
 	assertThrown(new WoodsSaxon(-50,9,0.7));
 	assertThrown(new TabulatedPotential([1,2,3],[-1,-1,-1]));
 	assertThrown((new AbsorptivePotential).add("ws:50:9"));
+}
+unittest { // t-rho-rho on a straight line is the optical limit of the Glauber theory (Gaussian densities), in both frames
+	enum double E = 300, b = 6;
+	auto W = new AbsorptivePotential;
+	W.folding = new FoldingPotential([40,12], [20,6], [["gauss:3.3","gauss:3.3"],["gauss:2.3","gauss:2.3"]]);
+	double s2 = (3.3^^2+2.3^^2)/3 + nn_range(E);
+	double expected = -0.1*(sigma_pp(E)+sigma_np(E))/2*40*12*exp(-b*b/(2*s2))/(2*PI*s2);
+	foreach(frame;[ReferenceFrame.lab,ReferenceFrame.cm]) {
+		auto tps = TrajectoryParameters(40,12,20,6,beta_from_energy(E),b,frame,false);
+		assert(isClose(log(transmission(simulate("straightline", tps, 1e-9, 1e6), W)), expected, 1e-5));
+	}
 }

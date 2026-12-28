@@ -1,6 +1,6 @@
 CFLAGS = `pkg-config gsl --cflags`
 LDFLAGS = `pkg-config gsl --libs`
-SOURCES = newco.d kinematics.d trajectory.d dynamics.d multipole.d winther_alder.d excitation.d absorption.d
+SOURCES = newco.d kinematics.d trajectory.d dynamics.d multipole.d winther_alder.d excitation.d absorption.d folding.d
 
 %.i: %.c
 	gcc $(CFLAGS) -E $< > $@

@@ -16,6 +16,7 @@ import dynamics;
 import multipole;
 import excitation;
 import absorption;
+import folding;
 
 /// everything that can be configured on the command line, except the trajectory parameters
 struct Settings
@@ -57,6 +58,25 @@ unittest {
 	assert(parse_level("0.6166:2+") == Level(0.6166,4,1));
 	assert(parse_level("1:1.5") == Level(1,3,0));
 	assert(parse_matrix_element("0:1:m1:-0.5") == MatrixElement(0,1,Multipolarity('M',1),-0.5));
+}
+
+/// parse something like "target:fermi:6.5:0.5" or "projectile-n:ho:2.4", result is [projectile,target][protons,neutrons]
+string[2][2] parse_densities(string[] densities) {
+	string[2][2] result;
+	foreach(s;densities) {
+		auto parts = s.findSplit(":");
+		int  found = 0;
+		foreach(n,nucleus;["projectile","target"]) foreach(i,suffix;["-p","-n"]) 
+			if (parts[0] == nucleus || parts[0] == nucleus~suffix) {
+				result[n][i] = parts[2];
+				++found;
+			}
+		if (!found || !parts[2].length) throw new Exception("density has to be given as projectile[-p|-n]:shape or target[-p|-n]:shape, not " ~ s);
+	}
+	return result;
+}
+unittest {
+	assert(parse_densities(["target:gauss:3","target-n:ho:2","projectile-p:file:a:b"]) == [["file:a:b",""],["gauss:3","ho:2"]]);
 }
 
 /// result of the simulation of a single collision
@@ -248,7 +268,7 @@ int main(string[] args) {
 		string mode = "classical"; // select between classical/magnetic/relativistic/straightline
 		string projectile, target; // these allow input of isotopes in the form 208Pb or Pb-208
 		string excite = "projectile";
-		string[] levels, matrix_elements, absorption_terms;
+		string[] levels, matrix_elements, absorption_terms, densities;
 		bool   compare, no_recoil;
 		double E, Emax, bmax;
 		int    steps = 50;
@@ -273,7 +293,8 @@ int main(string[] args) {
 				"level", "add a level energy[MeV]:spin[parity], e.g. 0.6166:2+  First one is the initial state", &levels,
 				"me", "add a reduced matrix element from:to:multipolarity:value, e.g. 0:1:E2:61.8  Units are e*fm^L (EL) and muN*fm^(L-1) (ML)", &matrix_elements,
 				"excite", "nucleus that has these levels: projectile|target", &excite,
-				"absorption", "imaginary part W(r) [MeV] of an optical potential U=V-iW: ws:W0:R:a (Woods-Saxon), wsd:W0:R:a (surface, i.e. derivative), or file:NAME (columns r W). Can be used more than once, terms are added", &absorption_terms,
+				"absorption", "imaginary part W(r) [MeV] of an optical potential U=V-iW: ws:W0:R:a (Woods-Saxon), wsd:W0:R:a (surface, i.e. derivative), file:NAME (columns r W), or trhorho (from densities and nucleon-nucleon cross sections). Can be used more than once, terms are added", &absorption_terms,
+				"density", "density for --absorption trhorho, given as nucleus:shape. Nucleus is projectile|target, with -p or -n appended for protons or neutrons only. Shape of the point nucleon density is fermi:R:a, ho:RMS (2 to 8 protons/neutrons), gauss:RMS, or file:NAME (columns r rho)", &densities,
 				"substates", "print also the population of the magnetic substates (z-axis in beam direction)", &settings.substates,
 				"Emax", "scan energies from --energy to this value [MeV/u]", &Emax,
 				"bmax", "scan impact parameters from --ipar to this value [fm] and calculate the cross section", &bmax,
@@ -322,8 +343,13 @@ int main(string[] args) {
 		if (levels.length || matrix_elements.length) settings.nucleus.check();
 		if (absorption_terms.length) {
 			settings.absorption = new AbsorptivePotential;
-			foreach(term;absorption_terms) settings.absorption.add(term);
+			foreach(term;absorption_terms) {
+				if (term != "trhorho") settings.absorption.add(term);
+				else if (settings.absorption.folding) throw new Exception("trhorho can be used only once");
+				else with(traj_pars) settings.absorption.folding = new FoldingPotential([Ap,At], [Zp,Zt], parse_densities(densities));
+			}
 		}
+		if (densities.length && !absorption_terms.canFind("trhorho")) throw new Exception("--density needs --absorption trhorho");
 
 		// run the simulation
 		if (!isNaN(Emax) || !isNaN(bmax)) {
