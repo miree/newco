@@ -59,6 +59,13 @@ This is not good for light nuclei and has no neutron skin. Use better densities,
 
 `examples/validate_reaction_cross_sections.py` compares with measured 12C+12C cross sections.
 
+# Angular cuts
+`--theta min:max` (in degree, together with `--bmax`) prints cross sections for a limited range of scattering angles of the projectile,
+in the laboratory system or with `--theta-frame cm` in the center of mass system. All azimuthal angles are included. The impact 
+parameters of the scan have to cover these angles, otherwise there is a warning. Straight lines have no scattering angle, so 
+`straightline` and Winther/Alder use the relation between b and angle from the relativistic trajectories. 
+Angular resolution, beam divergence and scattering in the target are not included. 
+
 # Physics
 * **Retarded positions** (`trajectory.d`): the supporting point where the world-line crosses the past light cone is
   searched starting from the previous result, then Newton's method is used on the spline between two points.

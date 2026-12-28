@@ -17,6 +17,7 @@ import multipole;
 import excitation;
 import absorption;
 import folding;
+import angular_cut;
 
 /// everything that can be configured on the command line, except the trajectory parameters
 struct Settings
@@ -28,6 +29,8 @@ struct Settings
 	double   timeframe = 1e6;  // simulation from -timeframe to timeframe [zs]
 	ExcitationSettings excitation;
 	AbsorptivePotential absorption; // null if there is none
+	bool       use_cut = false; // print cross sections also for a limited range of scattering angles
+	AngularCut cut;
 	bool     substates = false;
 	string   trajectory_file;
 }
@@ -249,6 +252,42 @@ void scan(TrajectoryParameters[] points, const Settings settings, bool cross_sec
 		writefln("# level %s %14s %14.6g (above b = %.6g fm, not included in the numbers above)", l, "Winther/Alder", 
 			10*winther_alder_cross_section(settings.nucleus, cast(int)l, points[$-1].beta, points[$-1].b_recoil, source_charge(points[$-1], settings)), b[$-1]);
 	}
+	if (settings.use_cut) report_cut(points, settings, results);
+}
+
+/+ Cross sections for the angular range settings.cut. Every mode uses its own scattering angles. There is no 
+ + scattering angle in a straight line, so straightline and Winther/Alder use those of the relativistic mode.
+ +/
+void report_cut(TrajectoryParameters[] points, const Settings settings, Collision[] results) {
+	import std.parallelism;
+	size_t M = settings.modes.length;
+	auto   b = points.map!(p => p.b).array;
+	double angle(TrajectorySummary s) { return settings.cut.cm ? s.theta_cm : s.theta_lab; }
+
+	auto theta_rel = new double[points.length];
+	foreach(i, ref t; taskPool.parallel(theta_rel, 1)) t = angle(simulate("relativistic", points[i], settings.accuracy, settings.timeframe).summary);
+
+	writefln("# cross sections for projectile scattering angles from %.6g to %.6g degree (%s system) in mbarn%s", settings.cut.min*180/PI, 
+		settings.cut.max*180/PI, settings.cut.cm ? "cm" : "lab", settings.absorption ? " (including absorption, except for Winther/Alder)" : "");
+	foreach(l;1..settings.nucleus.levels.length) {
+		void print(string name, const double[] P, const double[] theta) {
+			auto r = integrate_with_cut(b, P, theta, settings.cut);
+			if (isNaN(r.b_min)) writefln("# level %s %14s %14.6g (no impact parameter of the scan has such an angle)", l, name, 0.0);
+			else                writefln("# level %s %14s %14.6g (b = %.6g to %.6g fm)", l, name, 10*r.integral, r.b_min, r.b_max);
+			if (r.truncated || isNaN(r.b_min)) 
+				stderr.writefln("Warning: level %s, %s: range of impact parameters is too small for these angles", l, name);
+		}
+		foreach(m,mode;settings.modes) {
+			double[] P, theta;
+			foreach(i;0..points.length) {
+				P     ~= results[i*M+m].excitation.level_probability[l];
+				theta ~= mode == "straightline" ? theta_rel[i] : angle(results[i*M+m].trajectory);
+			}
+			print(mode, P, theta);
+		}
+		double[] P = points.map!(p => winther_alder_probability(p, settings, cast(int)l)).array;
+		if (P[0] > 0) print("Winther/Alder", P, theta_rel);
+	}
 }
 /// logarithmic spacing 
 double[] logspace(double x1, double x2, int n) {
@@ -269,6 +308,7 @@ int main(string[] args) {
 		string projectile, target; // these allow input of isotopes in the form 208Pb or Pb-208
 		string excite = "projectile";
 		string[] levels, matrix_elements, absorption_terms, densities;
+		string theta_range, theta_frame = "lab";
 		bool   compare, no_recoil;
 		double E, Emax, bmax;
 		int    steps = 50;
@@ -298,6 +338,8 @@ int main(string[] args) {
 				"substates", "print also the population of the magnetic substates (z-axis in beam direction)", &settings.substates,
 				"Emax", "scan energies from --energy to this value [MeV/u]", &Emax,
 				"bmax", "scan impact parameters from --ipar to this value [fm] and calculate the cross section", &bmax,
+				"theta", "with --bmax: calculate cross sections also for this range of projectile scattering angles min:max [degree]", &theta_range,
+				"theta-frame", "angles of --theta are in this system: lab|cm", &theta_frame,
 				"steps", "number of points in a scan", &steps,
 				"trajectory", "write trajectories (x1 y1 x2 y2) into this file. Written to stdout if no level is given", &settings.trajectory_file,
 				"timeframe", "simulate from -timeframe to timeframe [zs]", &settings.timeframe,
@@ -350,6 +392,12 @@ int main(string[] args) {
 			}
 		}
 		if (densities.length && !absorption_terms.canFind("trhorho")) throw new Exception("--density needs --absorption trhorho");
+
+		if (theta_range.length) {
+			if (isNaN(bmax) || levels.length < 2) throw new Exception("--theta needs a scan of the impact parameter (--bmax) and at least two levels");
+			settings.use_cut = true;
+			settings.cut     = AngularCut.parse(theta_range, theta_frame);
+		}
 
 		// run the simulation
 		if (!isNaN(Emax) || !isNaN(bmax)) {
