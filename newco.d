@@ -15,6 +15,7 @@ import trajectory;
 import dynamics;
 import multipole;
 import excitation;
+import absorption;
 
 /// everything that can be configured on the command line, except the trajectory parameters
 struct Settings
@@ -25,6 +26,7 @@ struct Settings
 	double   accuracy  = 1e-9; // accuracy of trajectories
 	double   timeframe = 1e6;  // simulation from -timeframe to timeframe [zs]
 	ExcitationSettings excitation;
+	AbsorptivePotential absorption; // null if there is none
 	bool     substates = false;
 	string   trajectory_file;
 }
@@ -61,7 +63,8 @@ unittest {
 struct Collision
 {
 	TrajectorySummary trajectory;
-	ExcitationResult  excitation;
+	ExcitationResult  excitation; // absorption is included in the probabilities
+	double            transmission = 1; // probability that no nuclear reaction happens
 }
 
 void write_trajectory(File f, CollisionDynamics dyn) {
@@ -81,6 +84,9 @@ Collision collide(TrajectoryParameters tps, string mode, const Settings settings
 	if (trajectory_file.length) write_trajectory(trajectory_file == "-" ? stdout : File(trajectory_file, "w+"), dyn);
 	if (settings.nucleus.levels.length) 
 		result.excitation = new CoupledChannels(dyn, settings.excited, settings.nucleus).run(settings.excitation);
+	result.transmission = transmission(dyn, settings.absorption);
+	result.excitation.level_probability[] *= result.transmission;
+	result.excitation.state_probability[] *= result.transmission;
 	return result;
 }
 
@@ -114,14 +120,16 @@ void report(TrajectoryParameters tps, const Settings settings) {
 		if (file.length && settings.modes.length > 1) file ~= "." ~ mode;
 		results ~= collide(tps, mode, settings, file);
 	}
-	writefln("\n%-14s %12s %14s %14s", "mode", "d_min [fm]", "theta_cm", "theta_lab");
+	writefln("\n%-14s %12s %14s %14s %14s", "mode", "d_min [fm]", "theta_cm", "theta_lab", settings.absorption ? "transmission" : "");
 	foreach(i,mode;settings.modes) with(results[i].trajectory)
-		writefln("%-14s %12.6g %14.6g %14.6g", mode, dmin, theta_cm, theta_lab);
+		writefln("%-14s %12.6g %14.6g %14.6g %14s", mode, dmin, theta_cm, theta_lab, 
+			settings.absorption ? format("%.6e", results[i].transmission) : "");
 
 	auto levels = settings.nucleus.levels;
 	if (levels.length == 0) return;
-	check_field_extension(tps, settings);
-	writefln("\nexcitation probabilities of the %s", settings.excited == 0 ? "projectile" : "target");
+	if (results.any!(r => r.transmission > 1e-3)) check_field_extension(tps, settings);
+	writefln("\nexcitation probabilities of the %s%s", settings.excited == 0 ? "projectile" : "target",
+		settings.absorption ? " (including absorption, except for Winther/Alder)" : "");
 	writef("%5s %10s %6s %6s", "level", "E [MeV]", "I", settings.substates ? "M" : "");
 	foreach(mode;settings.modes) writef(" %14s", mode);
 	writefln(" %14s", "Winther/Alder");
@@ -162,16 +170,20 @@ unittest {
 /// results for many trajectory parameters as a table
 void scan(TrajectoryParameters[] points, const Settings settings, bool cross_section) {
 	import std.parallelism;
-	// highest energy and smallest impact parameter are the most critical ones
-	check_field_extension(points.minElement!(p => p.b/gamma(p.beta)), settings);
 	auto results = new Collision[](points.length*settings.modes.length);
 	size_t M = settings.modes.length;
 	foreach(i, ref r; taskPool.parallel(results, 1)) r = collide(points[i/M], settings.modes[i%M], settings);
+
+	// highest energy and smallest impact parameter are the most critical ones, but only if there is something left after absorption
+	size_t[] relevant;
+	foreach(i;0..points.length) if (results[i*M..(i+1)*M].any!(r => r.transmission > 1e-3)) relevant ~= i;
+	if (relevant.length) check_field_extension(points[relevant.minElement!(i => points[i].b/gamma(points[i].beta))], settings);
 
 	auto levels = settings.nucleus.levels;
 	string[] names = ["E[MeV/u]", "beta", "b[fm]"];
 	foreach(mode;settings.modes) names ~= ["dmin_"~mode, "theta_cm_"~mode, "theta_lab_"~mode];
 	names ~= "theta_cm_rutherford";
+	if (settings.absorption) foreach(mode;settings.modes) names ~= "transmission_"~mode;
 	foreach(l;1..levels.length) {
 		foreach(mode;settings.modes) names ~= format("P%s_%s", l, mode);
 		names ~= format("P%s_winther_alder", l);
@@ -181,6 +193,7 @@ void scan(TrajectoryParameters[] points, const Settings settings, bool cross_sec
 		double[] row = [energy_from_beta(tps.beta), tps.beta, tps.b];
 		foreach(ref r;results[i*M..(i+1)*M]) with(r.trajectory) row ~= [dmin, theta_cm, theta_lab];
 		row ~= 2*atan(tps.a/tps.b);
+		if (settings.absorption) foreach(ref r;results[i*M..(i+1)*M]) row ~= r.transmission;
 		foreach(l;1..levels.length) {
 			foreach(ref r;results[i*M..(i+1)*M]) row ~= r.excitation.level_probability[l];
 			row ~= winther_alder_probability(tps, settings, cast(int)l);
@@ -188,9 +201,22 @@ void scan(TrajectoryParameters[] points, const Settings settings, bool cross_sec
 		writeln(" ", row.map!(x => format("%24.12g", x)).join(" "));
 	}
 
-	if (!cross_section || levels.length < 2) return;
-	writefln("# cross sections for impact parameters from %.6g to %.6g fm in mbarn", points[0].b, points[$-1].b);
+	if (!cross_section) return;
 	auto b = points.map!(p => p.b).array;
+	if (settings.absorption) {
+		writefln("# reaction cross sections in mbarn, assuming complete absorption for b < %.6g fm", b[0]);
+		foreach(m,mode;settings.modes) {
+			double[] P;
+			foreach(i;0..points.length) P ~= 1-results[i*M+m].transmission;
+			writefln("# %22s %14.6g", mode, 10*(PI*b[0]*b[0]+integrate_cross_section(b, P)));
+			if (results[m].transmission > 1e-3) 
+				stderr.writefln("Warning: %s: transmission at b=%.4g fm is still %.2g. Start at a smaller impact parameter to get correct cross sections", 
+					mode, b[0], results[m].transmission);
+		}
+	}
+	if (levels.length < 2) return;
+	writefln("# cross sections for impact parameters from %.6g to %.6g fm in mbarn%s", points[0].b, points[$-1].b,
+		settings.absorption ? " (including absorption, except for Winther/Alder)" : "");
 	foreach(l;1..levels.length) {
 		foreach(m,mode;settings.modes) {
 			double[] P;
@@ -222,7 +248,7 @@ int main(string[] args) {
 		string mode = "classical"; // select between classical/magnetic/relativistic/straightline
 		string projectile, target; // these allow input of isotopes in the form 208Pb or Pb-208
 		string excite = "projectile";
-		string[] levels, matrix_elements;
+		string[] levels, matrix_elements, absorption_terms;
 		bool   compare, no_recoil;
 		double E, Emax, bmax;
 		int    steps = 50;
@@ -247,6 +273,7 @@ int main(string[] args) {
 				"level", "add a level energy[MeV]:spin[parity], e.g. 0.6166:2+  First one is the initial state", &levels,
 				"me", "add a reduced matrix element from:to:multipolarity:value, e.g. 0:1:E2:61.8  Units are e*fm^L (EL) and muN*fm^(L-1) (ML)", &matrix_elements,
 				"excite", "nucleus that has these levels: projectile|target", &excite,
+				"absorption", "imaginary part W(r) [MeV] of an optical potential U=V-iW: ws:W0:R:a (Woods-Saxon), wsd:W0:R:a (surface, i.e. derivative), or file:NAME (columns r W). Can be used more than once, terms are added", &absorption_terms,
 				"substates", "print also the population of the magnetic substates (z-axis in beam direction)", &settings.substates,
 				"Emax", "scan energies from --energy to this value [MeV/u]", &Emax,
 				"bmax", "scan impact parameters from --ipar to this value [fm] and calculate the cross section", &bmax,
@@ -293,6 +320,10 @@ int main(string[] args) {
 		settings.nucleus.levels          = levels.map!parse_level.array;
 		settings.nucleus.matrix_elements = matrix_elements.map!parse_matrix_element.array;
 		if (levels.length || matrix_elements.length) settings.nucleus.check();
+		if (absorption_terms.length) {
+			settings.absorption = new AbsorptivePotential;
+			foreach(term;absorption_terms) settings.absorption.add(term);
+		}
 
 		// run the simulation
 		if (!isNaN(Emax) || !isNaN(bmax)) {
@@ -305,7 +336,7 @@ int main(string[] args) {
 			}
 			scan(points, settings, !isNaN(bmax));
 		}
-		else if (levels.length == 0 && !compare && settings.trajectory_file.length == 0) 
+		else if (levels.length == 0 && !compare && !settings.absorption && settings.trajectory_file.length == 0) 
 			collide(traj_pars, mode, settings, "-"); // only the trajectory
 		else 
 			report(traj_pars, settings);

@@ -119,6 +119,40 @@ abstract class CollisionDynamics
 		return 0.04*hypot(parallel,perpendicular)/(v1.length+v2.length);
 	}
 
+	/// velocity of the center of mass system [c] in the simulation frame
+	private double beta_cm_simulation() const { return tps.frame == ReferenceFrame.lab ? tps.beta_cm : 0; }
+
+	/// distance [fm] of the particles at the same time t in the center of mass system
+	double separation_cm(double t) {
+		double b = beta_cm_simulation(), g = gamma(b);
+		Vec[2] x;
+		foreach(n;0..2) {
+			// find the time ts in the simulation frame with g*(ts-b*x(ts)/c) = t
+			double ts = g*t;
+			State  s;
+			foreach(iteration;0..50) {
+				s = worldlines[n].at(ts);
+				double delta = (t/g + b*s.x[0]/c - ts)/(1-b*s.v[0]/c);
+				ts += delta;
+				if (fabs(delta) <= 1e-13*(fabs(ts)+1)) break;
+			}
+			s    = worldlines[n].at(ts);
+			x[n] = Vec([g*(s.x[0]-b*c*ts), s.x[1]]);
+		}
+		return (x[0]-x[1]).length;
+	}
+	/// time of closest approach in the center of mass system (approximately)
+	double closest_approach_cm() {
+		double b = beta_cm_simulation();
+		double t = closest_approach(worldlines[0], worldlines[1]).t;
+		return gamma(b)*(t - b*(worldlines[0].at(t).x[0]+worldlines[1].at(t).x[0])/2/c);
+	}
+	/// initial velocity [fm/zs] of the particles relative to each other, as seen in the center of mass system
+	double closing_velocity_cm() {
+		double b = tps.beta_cm;
+		return ((tps.beta-b)/(1-tps.beta*b)+b)*c;
+	}
+
 	/// rest frame of nucleus n at time t
 	abstract RestFrame rest_frame(int n, double t);
 
@@ -144,6 +178,10 @@ class NonRelativisticCollisionDynamics : CollisionDynamics
 		return [tps.beta-b_cm, -b_cm];
 	}
 	override double field_gamma(in Vec, in Vec) { return 1; }
+	// time is the same in all frames
+	override double separation_cm(double t) { return (worldlines[0].at(t).x-worldlines[1].at(t).x).length; }
+	override double closest_approach_cm()   { return closest_approach(worldlines[0], worldlines[1]).t; }
+	override double closing_velocity_cm()   { return tps.beta*c; }
 
 	override void acceleration(double t, in Vec[2] x, in Vec[2] v, out Vec[2] a) {
 		Vec    r21 = x[0]-x[1];

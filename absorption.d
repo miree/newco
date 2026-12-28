@@ -1,0 +1,176 @@
+/+ Absorption by nuclear reactions, described by the imaginary part of an optical potential 
+ +
+ +    U(r) = V(r) - i*W(r),  W >= 0
+ +
+ + Nuclear reactions remove amplitude from all nuclear states. As long as W is the same for all of them, it commutes 
+ + with the interaction in the coupled equations. The exact solution is then the solution without 
+ + absorption multiplied with a common factor. All probabilities are reduced by the transmission
+ +
+ +    T = exp(-2/hbar * int W(r(t)) dt)
+ +
+ + r and t are measured in the center of mass system, because this is where optical potentials are defined. 
+ + For a straight line this is the usual eikonal result with relativistic kinematics. 
+ + The real part V and its influence on the trajectory are not considered.
+ +/
+module absorption;
+
+import std.math;
+import kinematics;
+import dynamics;
+
+/// a contribution to W(r) [MeV], r in [fm]
+interface PotentialShape
+{
+	double opCall(double r) const;
+}
+
+/// volume shape: W0*f(r), f(r) = 1/(1+exp((r-R)/a)),  or surface shape: -4*a*W0*df/dr (the maximum is W0)
+class WoodsSaxon : PotentialShape
+{
+	double W0, R, a;
+	bool   surface;
+	this(double W0, double R, double a, bool surface = false) {
+		if (!(W0 >= 0)) throw new Exception("depth of the absorptive potential has to be positive (U = V - i*W)");
+		if (!(R >= 0 && a > 0)) throw new Exception("radius and diffuseness of a Woods-Saxon potential have to be positive");
+		this.W0 = W0; this.R = R; this.a = a; this.surface = surface;
+	}
+	double opCall(double r) const {
+		double x = (r-R)/a;
+		if (x > 700) return 0;
+		double f = 1/(1+exp(x));
+		return surface ? 4*W0*f*(1-f) : W0*f;
+	}
+}
+
+/+ Potential given by a table. Interpolation is done without overshooting. W is constant 
+ + below the first and zero above the last point
+ +/
+class TabulatedPotential : PotentialShape
+{
+	import gsl_import;
+	private double[]    r, W;
+	private gsl_spline *spline;
+
+	this(double[] r, double[] W) {
+		import std.algorithm, std.exception;
+		enforce(r.length == W.length && r.length >= 3, "a tabulated potential needs at least 3 points");
+		enforce(r[0] >= 0, "radius in a tabulated potential has to be positive");
+		foreach(i;1..r.length) enforce(r[i] > r[i-1], "radius in a tabulated potential has to be increasing");
+		enforce(W.all!(w => w >= 0), "absorptive potential in a table has to be positive (U = V - i*W)");
+		this.r = r.dup;
+		this.W = W.dup;
+		spline = gsl_spline_alloc(gsl_interp_steffen, r.length);
+		gsl_spline_init(spline, this.r.ptr, this.W.ptr, r.length);
+	}
+	~this() { gsl_spline_free(spline); }
+
+	/// read two columns: r [fm] and W [MeV]. Everything after # is ignored
+	static TabulatedPotential read(string filename) {
+		import std.stdio, std.string, std.array, std.conv, std.algorithm;
+		double[] r, W;
+		int number = 0;
+		foreach(line; File(filename).byLine) {
+			++number;
+			auto columns = line.findSplit("#")[0].split;
+			if (columns.length == 0) continue;
+			try {
+				if (columns.length < 2) throw new Exception("missing column");
+				r ~= columns[0].to!double;
+				W ~= columns[1].to!double;
+			}
+			catch (Exception) throw new Exception(format("%s line %s: expected two numbers, r and W", filename, number));
+		}
+		return new TabulatedPotential(r, W);
+	}
+	double opCall(double x) const {
+		if (x > r[$-1]) return 0;
+		if (x < r[0])   return W[0];
+		// without an accelerator object this can be used by many threads
+		return gsl_spline_eval(cast(gsl_spline*)spline, x, null);
+	}
+}
+
+/// sum of any number of contributions
+class AbsorptivePotential
+{
+	PotentialShape[] terms;
+
+	/+ Add a term, given in one of these forms:
+	 +   ws:W0:R:a     volume Woods-Saxon
+	 +   wsd:W0:R:a    surface (derivative) Woods-Saxon
+	 +   file:NAME     table with two columns
+	 +/
+	void add(string description) {
+		import std.algorithm, std.array, std.conv;
+		if (description.startsWith("file:")) {
+			terms ~= TabulatedPotential.read(description["file:".length..$]);
+			return;
+		}
+		auto parts = description.split(':');
+		if (parts.length != 4 || !["ws","wsd"].canFind(parts[0])) 
+			throw new Exception("absorption has to be given as ws:W0:R:a, wsd:W0:R:a, or file:NAME, not " ~ description);
+		terms ~= new WoodsSaxon(parts[1].to!double, parts[2].to!double, parts[3].to!double, parts[0] == "wsd");
+	}
+	double opCall(double r) const {
+		double sum = 0;
+		foreach(term;terms) sum += term(r);
+		return sum;
+	}
+}
+
+/// probability that no nuclear reaction happens
+double transmission(CollisionDynamics dyn, const AbsorptivePotential W) {
+	if (W is null || W.terms.length == 0) return 1;
+	/+ Substitution t = L/v*sinh(s): steps are small compared to the diffuseness when the nuclei are close, 
+	 + and increase with distance. The trapezoidal rule converges very fast here.
+	 +/
+	double t0 = dyn.closest_approach_cm();
+	double L  = fmax(dyn.separation_cm(t0), 5), v = dyn.closing_velocity_cm();
+	enum   N  = 1000;
+	double h  = asinh(300/L)/N, sum = 0; // up to a distance of at least 300 fm
+	foreach(i;-N..N+1) sum += h*cosh(i*h)*W(dyn.separation_cm(t0+L/v*sinh(i*h)));
+	return exp(-2/NatureConstants.hbar*sum*L/v);
+}
+
+version(unittest) private class Gaussian : PotentialShape {
+	double W0, s;
+	this(double W0, double s) { this.W0 = W0; this.s = s; }
+	double opCall(double r) const { return W0*exp(-(r/s)^^2); }
+}
+unittest { // straight line: compare with analytic integral, in both frames
+	auto W = new AbsorptivePotential;
+	W.terms ~= new Gaussian(30, 6);
+	foreach(beta;[0.1,0.6,0.95]) foreach(b;[0.5,8.0,12.0]) foreach(frame;[ReferenceFrame.lab,ReferenceFrame.cm]) {
+		auto tps = TrajectoryParameters(40,208,20,82,beta,b,frame,false);
+		auto dyn = simulate("straightline", tps, 1e-9, 1e6);
+		double bc = tps.beta_cm, v = ((beta-bc)/(1-beta*bc)+bc)*NatureConstants.c;
+		double expected = -2/NatureConstants.hbar*30*6*sqrt(PI)/v*exp(-(b/6)^^2);
+		assert(isClose(log(transmission(dyn,W)), expected, 1e-6));
+	}
+}
+unittest { // the result doesn't depend on the frame of the simulation
+	auto W = new AbsorptivePotential;
+	W.add("ws:50:9:0.7");
+	W.add("wsd:10:9.5:0.6");
+	foreach(mode;["classical","relativistic"]) foreach(beta;[0.15,0.4,0.9]) {
+		auto tps = TrajectoryParameters(40,208,20,82,beta,11);
+		double lab = transmission(simulate(mode, tps, 1e-9, 1e6), W);
+		tps.frame  = ReferenceFrame.cm;
+		double cm  = transmission(simulate(mode, tps, 1e-9, 1e6), W);
+		assert(lab > 0.001 && lab < 0.999);
+		assert(isClose(lab, cm, 1e-6));
+	}
+}
+unittest { // shapes
+	auto volume = new WoodsSaxon(50,9,0.7), surface = new WoodsSaxon(10,9,0.7,true);
+	assert(isClose(volume(9), 25) && isClose(surface(9), 10) && volume(1e4) == 0);
+	double[] r, W;
+	foreach(i;0..200) { r ~= 0.1*i; W ~= volume(r[$-1]); }
+	auto table = new TabulatedPotential(r, W);
+	foreach(x;[0.05,5.55,9.03,13.37]) assert(isClose(table(x), volume(x), 1e-3));
+	assert(table(25) == 0);
+	import std.exception;
+	assertThrown(new WoodsSaxon(-50,9,0.7));
+	assertThrown(new TabulatedPotential([1,2,3],[-1,-1,-1]));
+	assertThrown((new AbsorptivePotential).add("ws:50:9"));
+}
