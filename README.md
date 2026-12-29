@@ -103,6 +103,8 @@ Static moments (`--me 1:1:E2:...`) have a small influence, too. Not included: wi
 results: the classical one from the relation between impact parameter and angle, and one with interference between all impact parameters (eikonal approximation, 
 same method as in the program DWEIKO, Comput. Phys. Commun. 152, 317). The latter shows a diffraction pattern close to the 
 grazing angle. The integrals are the same. `--distribution-range min:max:points` [degree] selects the angles, `--theta-frame cm` the center of mass system.
+With `--distribution-dtheta` the file contains dsigma/dtheta = 2 pi sin(theta) dsigma/dOmega in mb/degree instead of dsigma/dOmega in mb/sr. The area under this curve, 
+plotted against the angle in degree, is the cross section in mb.
 If there is an angular resolution (`--theta-resolution`, `--thickness`), the smeared cross sections of the excited levels are written, too.
 
 This is only valid for small scattering angles. The scan has to begin at small b, where everything is absorbed, 

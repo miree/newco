@@ -38,6 +38,7 @@ struct Settings
 	string     distribution_file; // write differential cross sections into this file
 	double     distribution_min, distribution_max; // [rad], nan for the default
 	int        distribution_points = 200;
+	bool       distribution_dtheta = false; // write dsigma/dtheta instead of dsigma/dOmega
 	bool       use_cut = false; // print cross sections also for a limited range of scattering angles
 	AngularCut cut;
 	bool       gammas = false; // print gamma ray yields and angular distributions
@@ -413,7 +414,8 @@ void report_distribution(Scan[] scans, const Settings settings) {
 	string frame = cm ? "cm" : "lab";
 	double sigma = settings.cut.resolution;
 	auto   file  = File(settings.distribution_file, "w+");
-	file.writefln("# differential cross sections dsigma/dOmega [mb/sr] of the projectile (%s system)", frame);
+	string quantity = settings.distribution_dtheta ? format("dsigma/dtheta_%s [mb/degree]", frame) : "dsigma/dOmega [mb/sr]";
+	file.writefln("# differential cross sections %s of the projectile (%s system)", quantity, frame);
 	file.writeln( "# classical: from the relation between impact parameter and angle. waves: including interference (eikonal approximation)");
 	if (sigma > 0) file.writefln("# smeared: average over an angular resolution of sigma = %.4g mrad (projected on a plane)", sigma*1e3);
 	foreach(m,mode;settings.modes) {
@@ -490,15 +492,18 @@ void report_distribution(Scan[] scans, const Settings settings) {
 		}
 		file.writeln("#", names.enumerate(1).map!(n => format("%21s", format("%s:%s", n[0], n[1]))).join(" "));
 		foreach(i,t;grid) {
+			// all azimuthal angles: dsigma/dtheta = 2 pi sin(theta) dsigma/dOmega, per degree
+			double factor = settings.distribution_dtheta ? 2*PI*sin(t)*PI/180 : 1;
 			double[] row = [t*180/PI, t*1e3, rows[i][2*L]];
 			foreach(l;0..L) {
 				row ~= [rows[i][l], rows[i][L+l]];
 				if (sigma > 0 && l > 0) row ~= [smeared[l][i], smeared[L+l][i]];
 			}
+			row[2..$] *= factor;
 			file.writeln(" ", row.map!(x => format("%21.10g", x)).join(" "));
 		}
 		file.writeln("\n");
-		if (m == 0) writefln("# differential cross sections from %.6g to %.6g degree (%s system) written to %s. Integrals in mbarn:", t1*180/PI, t2*180/PI, frame, settings.distribution_file);
+		if (m == 0) writefln("# differential cross sections %s from %.6g to %.6g degree (%s system) written to %s. Integrals in mbarn:", quantity, t1*180/PI, t2*180/PI, frame, settings.distribution_file);
 		foreach(l;1..L) {
 			double[2] sum = 0;
 			foreach(i,t;grid) foreach(j;0..2) sum[j] += (i == 0 || i == N-1 ? 0.5 : 1)*(t2-t1)/(N-1)*2*PI*sin(t)*rows[i][j*L+l];
@@ -627,6 +632,7 @@ int main(string[] args) {
 				"no-multiple-scattering", "with --thickness and --theta or --distribution: don't include multiple scattering in the angular resolution", &no_multiple_scattering,
 				"distribution", "with --bmax: write differential cross sections into this file, classical and with interference between impact parameters (eikonal approximation, for small angles). Uses --theta-frame and --theta-resolution", &settings.distribution_file,
 				"distribution-range", "scattering angles min:max[:points] for --distribution [degree]", &distribution_range,
+				"distribution-dtheta", "with --distribution: write dsigma/dtheta [mb/degree], integrated over the azimuthal angle, instead of dsigma/dOmega [mb/sr]", &settings.distribution_dtheta,
 				"gamma", "with --bmax: print gamma ray yields and angular distributions, using the given matrix elements", &settings.gammas,
 				"gamma-angles", "same as --gamma, and print cross sections and energies in the laboratory for these angles relative to the beam [degree], e.g. 30,90,150", &gamma_angles,
 				"gamma-file", "same as --gamma, and write the angular distributions in the laboratory from 0 to 180 degree into this file", &settings.gamma_file,
@@ -720,6 +726,7 @@ int main(string[] args) {
 			}
 		}
 		else if (distribution_range.length) throw new Exception("--distribution-range needs --distribution");
+		else if (settings.distribution_dtheta) throw new Exception("--distribution-dtheta needs --distribution");
 
 		if (gamma_angles.length) {
 			settings.gammas       = true;
