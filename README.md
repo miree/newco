@@ -1,5 +1,16 @@
 # newco
-Simulation of the collision of two nuclei and their Coulomb (and nuclear) excitation, with exchangeable physics models:
+
+Newco is a numerical simulation of the collision of two nuclei and their Coulomb (and nuclear) excitation.
+
+It is a rewrite of [nuco](https://github.com/miree/nuco) (*nu*clear *co*llision), written largely by AI. The name stands for a new (and better) version of the same basic idea. 
+Notable improvements over nuco are:
+* magnetic excitations
+* a more accurate multipole expansion of the electromagnetic field
+* nuclear absorption and nuclear excitation
+* differential cross sections with interference between impact parameters
+* gamma ray angular distributions
+
+The physics models are exchangeable:
 
 | `--mode`       | trajectory | fields that excite the nucleus |
 |----------------|------------|--------------------------------|
