@@ -306,6 +306,29 @@ def cross_section():
     save(fig, "cross_section.png")
     print("half survival at b = %.2f fm, angle %.2f deg; b at 1 and 0.5 deg: %.1f %.1f"%(np.interp(0.5, T, b), np.interp(np.interp(0.5, T, b), b, theta), np.interp(-1, -theta, b), np.interp(-0.5, -theta, b)))
 
+def nuclear_excitation():
+    b1, b2, steps = 6, 200, 150
+    runs = [["--mode", "relativistic"], ["--mode", "relativistic", "--nuclear", "--real", "trhorho"]]
+    with tempfile.TemporaryDirectory() as d:
+        def run(i):
+            out  = os.path.join(d, str(i))
+            text = newco("-E", E0, "-b", b1, "--bmax", b2, "--steps", steps, "--absorption", "trhorho", *level(), *runs[i],
+                         "--distribution", out, "--distribution-range", "0.2:2.1:400", "--theta-resolution", 0.25)
+            return np.array([line.split() for line in text.splitlines() if line[0] != "#"], float), np.loadtxt(out)
+        (t1, d1), (t2, d2) = parallel(run, range(2))
+    fig, axes = plt.subplots(1, 3, figsize=(13, 3.6))
+    ax = axes[0]
+    for t, color, label in ((t1, BLUE, "electromagnetic only"), (t2, ORANGE, "with nuclear excitation")): ax.plot(t[:, 2], 2*np.pi*t[:, 2]*t[:, 8]*10, color=color, label=label)
+    ax.set_xlim(9, 30); ax.set_ylim(0); ax.set_xlabel("impact parameter [fm]"); ax.set_ylabel("dσ/db [mb/fm]"); ax.set_title("Contribution of the impact parameters"); ax.legend()
+    for ax, column, title in ((axes[1], 6, "Perfect angular resolution"), (axes[2], 8, "Angular resolution of 0.25°")):
+        s = np.sin(np.radians(d1[:, 0]))*2*np.pi*np.pi/180/1000
+        ax.plot(d1[:, 0], d1[:, column-1]*s, color=SOFT, ls="--", lw=1.5, label="particles (electromagnetic only)")
+        ax.plot(d1[:, 0], d1[:, column]*s, color=BLUE, label="waves (electromagnetic only)")
+        ax.plot(d2[:, 0], d2[:, column]*s, color=ORANGE, label="waves, with nuclear excitation")
+        ax.set_ylim(0, 0.95); ax.set_xlim(0.2, 2.1); ax.set_xlabel("scattering angle in the laboratory [degree]"); ax.set_ylabel("dσ/dθ [b/degree]"); ax.set_title(title)
+    axes[2].legend(loc="upper right", fontsize=8.5)
+    fig.tight_layout(); save(fig, "nuclear_excitation.png")
+
 def gamma_rays():
     with tempfile.TemporaryDirectory() as d:
         f = os.path.join(d, "g")
@@ -327,4 +350,4 @@ def gamma_rays():
 
 if __name__ == "__main__":
     os.makedirs(os.path.join(HERE, "figures"), exist_ok=True)
-    for f in (overview, retardation, scattering_angle, field, multipoles, sphere_points, magnetic, time_evolution, substates, cross_section, gamma_rays): f()
+    for f in (overview, retardation, scattering_angle, field, multipoles, sphere_points, magnetic, time_evolution, substates, cross_section, nuclear_excitation, gamma_rays): f()

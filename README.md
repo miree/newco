@@ -1,5 +1,5 @@
 # newco
-Simulation of the collision of two nuclei and their Coulomb excitation, with exchangeable physics models:
+Simulation of the collision of two nuclei and their Coulomb (and nuclear) excitation, with exchangeable physics models:
 
 | `--mode`       | trajectory | fields that excite the nucleus |
 |----------------|------------|--------------------------------|
@@ -59,6 +59,38 @@ This is not good for light nuclei and has no neutron skin. Use better densities,
 
 `examples/validate_reaction_cross_sections.py` compares with measured 12C+12C cross sections.
 
+# Nuclear excitation
+`--nuclear` adds excitation by the nuclear force, in the same coupled equations as the electromagnetic excitation, so both interfere:
+
+	./newco -p 80Kr -t 197Au -E 156 -b 7 --bmax 300 --steps 120 --mode relativistic \
+		--level 0:0+ --level 0.6166:2+ --me 0:1:E2:61.8 --absorption trhorho --real trhorho --nuclear
+
+The surface of the excited nucleus is deformed and the optical potential follows it. The imaginary part is given by `--absorption`, the real 
+part by `--real`, where a positive number means attraction. Without `--real` there is only the imaginary part.
+
+	--real ws:V0:R:a, wsd:V0:R:a, file:NAME     same as for --absorption
+	--real ratio:X                              X times the imaginary part
+	--real trhorho                              real part of the t-rho-rho potential (needs --absorption trhorho)
+
+`trhorho` uses the ratio of real and imaginary part of the nucleon-nucleon amplitude from Phys. Rev. C 75, 044607. It is not well known, so 
+try also other values, e.g. `--absorption trhorho --real ratio:1.0`. 
+
+The deformation length of each transition follows from the electric matrix element (not for E1), assuming that protons and neutrons move together:
+<delta> = 4 pi <E lambda>/(3 Z R^(lambda-1)), R = 1.2 A^(1/3) fm. `--deformation-length from:to:multipolarity:value` replaces this value. It is a reduced matrix element in fm with 
+the same conventions as `--me`, i.e. the usual deformation length beta*R if the spin of the level "from" is 0. 
+
+The potential is expanded to first order of the deformation, and the attraction doesn't change the trajectory. 
+
+# Differential cross sections
+`--distribution NAME` (together with `--bmax` and `--absorption`) writes dsigma/dOmega of elastic and inelastic scattering of the projectile into a file. There are two 
+results: the classical one from the relation between impact parameter and angle, and one with interference between all impact parameters (eikonal approximation, 
+same method as in the program DWEIKO, Comput. Phys. Commun. 152, 317). The latter shows a diffraction pattern close to the 
+grazing angle. The integrals are the same. `--distribution-range min:max:points` [degree] selects the angles, `--theta-frame cm` the center of mass system.
+If there is an angular resolution (`--theta-resolution`, `--thickness`), the smeared cross sections of the excited levels are written, too.
+
+This is only valid for small scattering angles. The scan has to begin at small b, where everything is absorbed, 
+needs steps of less than 0.5 fm where the absorption starts, and must include the large impact parameters that belong to the smallest angle. There are warnings if this is not fulfilled.
+
 # Angular cuts
 `--theta min:max` (in degree, together with `--bmax`) prints cross sections for a limited range of scattering angles of the projectile,
 in the laboratory system or with `--theta-frame cm` in the center of mass system. All azimuthal angles are included. The impact 
@@ -102,14 +134,20 @@ The physics is explained from the ground up, with pictures, in [doc/physics.md](
 * The rest frame of the nucleus is accelerated and rotates (Thomas precession), both is taken into account.
 * **Excitation** (`excitation.d`): coupled equations for all magnetic substates, in proper time of the nucleus.
 
-Not included: radiation reaction, the real part of the nuclear potential, nuclear excitation, and influence of the excitation on the trajectory (energy loss).
+* **Nuclear excitation** (`excitation.d`): another, non-hermitian term in the same equations, derivative of the optical potential times deformation length.
+* **Interference between impact parameters** (`eikonal.d`): Bessel transform of the amplitudes with Coulomb and nuclear phase.
+
+Not included: radiation reaction, influence of the real part of the nuclear potential on the trajectory, and influence of the excitation on the trajectory (energy loss).
 If b/gamma is smaller than the nuclear radius, multi-step excitation is not reliable (there will be a warning).
 
 # Tests
 The unit tests compare with exact results: 
 Rutherford scattering, relativistic scattering in a fixed Coulomb field, the amplitudes of 
 Winther/Alder for E1-E3 and M1-M3 on a straight line, Lorentz invariance (lab and cm system give the same population of magnetic substates), 
-relativistic -> classical with deviation ~ beta^2 at low energy, relativistic -> Winther/Alder with deviation ~ 1/gamma at high energy, and the analytic transmission on a straight line.
+relativistic -> classical with deviation ~ beta^2 at low energy, relativistic -> Winther/Alder with deviation ~ 1/gamma at high energy, the analytic transmission on a straight line,
+nuclear excitation of a rotor with degenerate levels (exact, all orders), and analytic diffraction patterns.
 
 `examples/validate_orbital_integrals.py` (needs numpy and scipy) compares with published orbital integrals for E2 excitation and
 with a first order calculation on the exact relativistic orbit around an infinitely heavy target.
+
+`examples/validate_nuclear_excitation.py` compares nuclear excitation and the differential cross section with an independent calculation. They agree within 0.1%.

@@ -1,10 +1,11 @@
-/+ Absorptive potential W(r) from nuclear densities and nucleon-nucleon cross sections ("t-rho-rho")
+/+ Optical potential from nuclear densities and nucleon-nucleon cross sections ("t-rho-rho")
  +
  +    W(r) = hbar*v/2 * sum_ij sigma_ij(E) * int rho_i(r1) rho_j(r2) g(r-r1+r2) dr1 dr2,   i,j = proton,neutron
  +
  + v is the relative velocity in the center of mass system and g a normalized Gaussian describing the range of the 
  + nucleon-nucleon interaction. On a straight line this gives the optical limit of the Glauber theory: 
  + transmission = exp(-sigma * int thickness_projectile * thickness_target).
+ + The real part is V(r) = -alpha(E)*W(r), where alpha is the ratio of real and imaginary part of the nucleon-nucleon amplitude.
  +
  + The densities are those of point-like nucleons, because the size of the nucleons is already contained in g.
  + The free nucleon-nucleon cross sections are used. Pauli blocking and Fermi motion are not included.
@@ -33,14 +34,24 @@ double sigma_np(double E) {
  + Table I of W. Horiuchi et al., Phys. Rev. C 75, 044607 (2007), linear interpolation, constant outside
  +/
 double nn_range(double E) {
-	static immutable double[] energy = [   30,   38,   40,   49,   85,   94,  100,  120,  150,  200,  325,  425,  550, 650, 800,1000];
-	static immutable double[] beta   = [0.685,0.521,0.486,0.390,0.349,0.327,0.322,0.255,0.195,0.131,0.075,0.078,0.125,0.16,0.21,0.21];
-	if (E <= energy[0])   return beta[0];
-	if (E >= energy[$-1]) return beta[$-1];
-	size_t i = energy.countUntil!(e => e > E) - 1;
-	return beta[i] + (beta[i+1]-beta[i])*(E-energy[i])/(energy[i+1]-energy[i]);
+	static immutable double[] beta = [0.685,0.521,0.486,0.390,0.349,0.327,0.322,0.255,0.195,0.131,0.075,0.078,0.125,0.16,0.21,0.21];
+	return interpolate(beta, E);
 }
-
+private double interpolate(immutable double[] y, double E) {
+	static immutable double[] energy = [30,38,40,49,85,94,100,120,150,200,325,425,550,650,800,1000];
+	assert(y.length == energy.length);
+	if (E <= energy[0])   return y[0];
+	if (E >= energy[$-1]) return y[$-1];
+	size_t i = energy.countUntil!(e => e > E) - 1;
+	return y[i] + (y[i+1]-y[i])*(E-energy[i])/(energy[i+1]-energy[i]);
+}
+/+ Ratio of real and imaginary part of the nucleon-nucleon amplitude in forward direction, averaged over protons and 
+ + neutrons. Positive means attraction. Same source and interpolation as nn_range. Not well known.
+ +/
+double nn_real_ratio(double E) {
+	static immutable double[] alpha = [0.87,0.89,0.9,0.94,1.37,1.409,1.435,1.359,1.245,0.953,0.305,0.36,0.04,-0.095,-0.07,-0.275];
+	return interpolate(alpha, E);
+}
 /// functions of the radius are stored for r = i*h, i = 0..N, and are zero for larger r
 private enum double h = 0.05; // [fm]
 private enum int    N = 800;
@@ -155,7 +166,7 @@ class FoldingPotential
 		W[] += convolute(p[1], tn)[];
 		W    = convolute(g, W);
 		W[] *= NatureConstants.hbar*v/2;
-		return new TabulatedPotential(r, W);
+		return new TabulatedPotential(r, W, true);
 	}
 }
 
@@ -165,6 +176,7 @@ unittest { // cross sections: the fits are continuous within 2%, isospin average
 	double[double] table = [40:135, 100:52.95, 200:34.5, 325:30.3, 550:36.2, 800:42.6, 1000:43.2];
 	foreach(E,sigma;table) assert(isClose((sigma_pp(E)+sigma_np(E))/2, sigma, 0.1));
 	assert(nn_range(10) == 0.685 && isClose(nn_range(90), 0.349-0.022*5/9) && nn_range(2000) == 0.21);
+	assert(nn_real_ratio(10) == 0.87 && isClose(nn_real_ratio(175), (1.245+0.953)/2) && nn_real_ratio(2000) == -0.275);
 }
 unittest { // densities
 	double rms(double[] rho) {

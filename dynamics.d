@@ -141,6 +141,24 @@ abstract class CollisionDynamics
 		}
 		return (x[0]-x[1]).length;
 	}
+	/+ Vector from nucleus n to the other one, at the same time in the center of mass system. t is the time of nucleus n 
+	 + in the simulation frame, t_cm_rate is dt_cm/dt
+	 +/
+	Vec partner_cm(int n, double t, out double t_cm_rate) {
+		double b = beta_cm_simulation(), g = gamma(b);
+		auto   s = worldlines[n].at(t);
+		double t_cm = g*(t-b*s.x[0]/c), ts = t;
+		t_cm_rate   = g*(1-b*s.v[0]/c);
+		State  p;
+		foreach(iteration;0..50) {
+			p = worldlines[1-n].at(ts);
+			double delta = (t_cm/g + b*p.x[0]/c - ts)/(1-b*p.v[0]/c);
+			ts += delta;
+			if (fabs(delta) <= 1e-13*(fabs(ts)+1)) break;
+		}
+		p = worldlines[1-n].at(ts);
+		return Vec([g*(p.x[0]-s.x[0]-b*c*(ts-t)), p.x[1]-s.x[1]]);
+	}
 	/// time of closest approach in the center of mass system (approximately)
 	double closest_approach_cm() {
 		double b = beta_cm_simulation();
@@ -180,6 +198,10 @@ class NonRelativisticCollisionDynamics : CollisionDynamics
 	override double field_gamma(in Vec, in Vec) { return 1; }
 	// time is the same in all frames
 	override double separation_cm(double t) { return (worldlines[0].at(t).x-worldlines[1].at(t).x).length; }
+	override Vec partner_cm(int n, double t, out double t_cm_rate) {
+		t_cm_rate = 1;
+		return worldlines[1-n].at(t).x-worldlines[n].at(t).x;
+	}
 	override double closest_approach_cm()   { return closest_approach(worldlines[0], worldlines[1]).t; }
 	override double closing_velocity_cm()   { return tps.beta*c; }
 

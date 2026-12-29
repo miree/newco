@@ -392,6 +392,43 @@ angles, and it can take into account the limited angular resolution.
 **Thick targets.** The beam loses energy on its way through the target, and the cross section changes with it. Newco averages over the depth in the 
 target. It also takes into account that many small deflections in the target blur the scattering angle.
 
+### When the nuclei touch
+
+**The nuclear force excites, too.** Nuclei that just touch each other don't always break up. The nuclear force can also excite them, and leads to the same excited states as the 
+electromagnetic field. Imagine the vibrating surface of the nucleus: where it bulges out towards the partner, the attraction is stronger. 
+This pulls on the surface and changes its shape. Newco includes this with the option `--nuclear`.
+
+**Both forces pull in opposite directions.** The electric field pushes the charge away from the partner, the nuclear force pulls the surface towards it. The amplitudes have opposite 
+signs and partly cancel each other. In the example they do this at b = 13 fm (left picture). Closer than that, the nuclear force wins, and a second maximum appears. At b > 17 fm the nuclear 
+force has no effect, because its range is so short. 
+
+![Nuclear excitation and interference](figures/nuclear_excitation.png)
+
+*Left: contribution of the impact parameters with and without nuclear excitation. The cross section changes only from 574 mb to 562 mb, because there is less 
+excitation at 14 fm but more at 12 fm. Middle: scattering angle of the excited projectiles. Right: the same, measured with a limited angular resolution.*
+
+**Nuclei are waves.** So far, each impact parameter belongs to one scattering angle. But the projectile is also a wave, with a very short wavelength of 0.04 fm in this example. 
+The waves from all impact parameters overlap at the detector. In most cases only those from the neighborhood of the classical impact parameter are in phase, and the particle picture is a good one. 
+This is not true at the edge where absorption begins. It works like the edge of a screen for light: there are bright and dark stripes next to the shadow. This is the 
+diffraction pattern in the middle picture, with a maximum just before the cross section drops. The shadow itself begins at a slightly smaller angle than for particles.
+With nuclear excitation there are two places where the excitation happens, one at 12 fm and one further outside. Their waves interfere like those from a double slit, and the stripes 
+get much stronger. 
+
+**Why are there stripes even at small angles?** For particles, a small angle means a large distance, where the nuclear force has no effect. For waves this is not strictly true:
+
+* *The attraction bends the waves back.* At b = 12 fm, the electric repulsion alone gives a scattering angle of 1.7°. The nuclear attraction pulls in the other direction, so a part of the wave from the contact zone goes to smaller angles. 
+Diffraction at this narrow zone adds to that, but it is much weaker at small angles.
+* *Interference makes a small contribution visible.* At 0.5° the intensity of the nuclear part alone is only 0.6% of the electromagnetic part. But amplitudes are added, not intensities. The amplitude is 
+$\sqrt{0.006}\approx 0.08$ of the electromagnetic one, and the intensity changes by twice that, ±16%.
+* *The distance of the stripes tells where the waves come from.* The electromagnetic part at 0.5° comes from b = 40 fm, the nuclear part from 12 fm. A double slit with a distance of 28 fm has stripes every 0.06°. This is what the picture shows.
+
+On average the stripes cancel: at 0.5° the mean cross section changes only by 0.5%. The pattern can only be seen with a very good angular resolution. Already 0.25° is enough to wash it out (right picture). That's why
+a measurement at small angles is still a safe way to get the electromagnetic excitation alone. The total cross section doesn't depend on the interference.
+
+**What is uncertain.** The depth of the real part of the nuclear potential is not well known, and the stripes at small angles are very sensitive to it: at 0.5° they are ±15% in the picture, ±3% with half of the depth, and less than 1% without 
+the real part. In addition, they come from a zone where the nuclei already overlap, and where the calculation of the nuclear excitation is only a rough approximation. The position of the stripes is more reliable than their strength.
+Without any real part, the cross section of the example would be 7% *larger* than without nuclear excitation, instead of 2% smaller.
+
 #### In formulas
 
 With the probability $P(b)$ from section 5 and the probability $T(b)$ to survive without nuclear reaction the cross section is
@@ -403,6 +440,31 @@ $W(r)$ is the imaginary part of the optical potential. In the t-ρρ approximati
 $$ W(r) = \frac{\hbar v}{2}\sum_{i,j=p,n} \sigma_{ij} \iint \rho_i(\vec r_1)\ \rho_j(\vec r_2)\ g(\vec r+\vec r_2-\vec r_1)\ d^3r_1\ d^3r_2 $$
 
 where $g$ describes the short range of the force between two nucleons. A restriction of the scattering angle adds a factor to the integral over $b$. It is the probability that a particle with the angle $\theta(b)$ is accepted.
+
+**Nuclear excitation.** The complete optical potential is $U(r) = V(r) - iW(r)$. In the t-ρρ approximation $V = -\alpha W$, where $\alpha$ is the measured ratio of real and imaginary part of the amplitude for the 
+forward scattering of two nucleons, about 1.2 at 156 MeV/u. If the surface of the nucleus in the direction $\hat r$ is moved outwards by $\sum_\mu \delta_{\lambda\mu} Y^*_{\lambda\mu}(\hat r)$, the potential moves with it. The 
+change of the potential is, in first order,
+
+$$ V_N(t) = -\frac{dU}{dr}\sum_\mu \delta_{\lambda\mu}\ Y^*_{\lambda\mu}(\hat r(t)) $$
+
+where $\hat r$ is the direction to the partner. This is added to the interaction $V$ of section 5. The structure is the same as for the electric multipoles, with the operator $\delta_{\lambda\mu}$ instead of 
+$\mathcal M(E\lambda,\mu)$. If protons and neutrons move together, both are proportional to each other. For a sphere with radius $R$ and charge $Z$
+
+$$ \mathcal M(E\lambda,\mu) = \frac{3}{4\pi} Z R^{\lambda-1}\ \delta_{\lambda\mu} $$
+
+so there is no new parameter. For the first excited state of <sup>80</sup>Kr this gives $\langle\delta\rangle = 1.39$ fm. The part of $V_N$ with $W$ is not hermitian. It describes that a nucleus with a bulge towards the partner is absorbed more often. 
+
+**Interference.** With the amplitude $a(b)$ of section 5 for one initial and one final substate, whose magnetic quantum numbers differ by $\mu$, the scattering amplitude and the cross section are
+
+$$ f(\theta) = ik\int_0^\infty J_\mu(qb)\ e^{i\chi(b)}\ a(b)\ b\ db , \qquad \frac{d\sigma}{d\Omega} = \frac{1}{2I_i+1}\sum_{M_i,M_f} |f(\theta)|^2 , \qquad q = 2k\sin\frac{\theta}{2} $$
+
+$\hbar k$ is the momentum in the center of mass system, and $J_\mu$ is a Bessel function. It results from the sum over all orientations of the collision plane. The phase has a Coulomb and a nuclear part
+
+$$ \chi(b) = 2\eta\ln(kb) - \frac{1}{\hbar}\int U(r(t))\ dt , \qquad \eta = \frac{Z_1Z_2e^2}{\hbar v} $$
+
+The imaginary part of $U$ gives the absorption $|e^{i\chi}|^2 = T(b)$. The classical angle is where the phase of $J_\mu(qb)\ e^{i\chi(b)}$ doesn't change with $b$: $q = d\chi/db$, which is $2\eta/b$ outside of the nuclear potential. 
+This is Rutherford scattering at small angles. Newco adds a small correction to the Coulomb phase, such that $\hbar\ d\chi/db$ is exactly the momentum transfer of the simulated trajectory. All of this is only 
+valid for small angles.
 
 
 ## 7. Angular distribution of the gamma rays
@@ -477,14 +539,16 @@ with $B$ in units of fm<sup>2λ</sup>. The lifetime is $\hbar$ divided by the su
 | excitation, full calculation at high energy | the same (b = 15 fm, total probability) | 2.7% difference at 156 MeV/u, 0.5% at 1 GeV/u |
 | excitation cross section for b > 15 fm | the same | the analytic result is 32% too low at 10 MeV/u, 9% at 50 MeV/u, 3% at 156 MeV/u, 0.1% at 1 GeV/u |
 | nuclear reactions | independent calculation (Python), and measured <sup>12</sup>C+<sup>12</sup>C cross sections | same as the independent calculation, 4 to 8% above the data |
+| nuclear excitation, straight line | exact result for a rotor whose levels have no energy, each substate, up to spin 6 | amplitudes agree within 10<sup>-5</sup> |
+| differential cross section with nuclear excitation | independent calculation (Python), weak excitation on a straight line | agrees within 0.1% |
 | energy loss in the target | NIST table for protons, 50 to 300 MeV | within 2.5%. Not tested for heavy ions |
 
 Many more tests are built in (`make test`).
 
 **What is not included**
 
-* *Excitation by the nuclear force.* Only the losses due to nuclear reactions are described. Close to the grazing angle, nuclear and Coulomb excitation can interfere.
-* *Real part of the nuclear potential.* The attraction doesn't change the trajectory.
+* *Nuclear force on the trajectory.* The attraction doesn't change the trajectory. It is only included in the phase of the waves.
+* *Large deformation.* Nuclear excitation is calculated in first order of the deformation length. This is a rough approximation if it is larger than the thickness of the surface.
 * *Energy loss due to the excitation, and due to radiation.* The trajectory doesn't know about the excitation.
 * *Size of the partner.* It is treated as a point charge. This is correct as long as the nuclei don't overlap.
 * *Size of the nucleus compared to the contracted field.* If b/γ gets smaller than the nuclear radius (several GeV/u), excitation in several steps isn't reliable any more. There will be a warning.
@@ -502,3 +566,5 @@ All figures can be reproduced with `doc/make_figures.py`.
 4. A.N.F. Aleixo, C.A. Bertulani, *Coulomb excitation in intermediate-energy collisions*, Nucl. Phys. A505 (1989) 448.
 5. J.D. Jackson, *Classical Electrodynamics*, Wiley. Fields of moving charges.
 6. C.A. Bertulani et al., *Intermediate energy Coulomb excitation as a probe of nuclear structure at radioactive beam facilities*, Phys. Rev. C 68 (2003) 044609.
+7. C.A. Bertulani, C.M. Campbell, T. Glasmacher, *A computer program for nuclear scattering at intermediate and high energies*, Comput. Phys. Commun. 152 (2003) 317. Eikonal approximation and nuclear excitation.
+8. W. Horiuchi et al., *Systematic analysis of reaction cross sections of carbon isotopes*, Phys. Rev. C 75 (2007) 044607. Forces between nucleons.

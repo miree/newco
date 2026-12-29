@@ -1,9 +1,18 @@
-/+ Coulomb excitation: coupled equations for the amplitudes of all nuclear states
+/+ Coulomb and nuclear excitation: coupled equations for the amplitudes of all nuclear states
  +
  +    i*hbar * da_r/dtau = sum_s <r|V(tau)|s> exp(i*(E_r-E_s)*tau/hbar) a_s
  +
  + where tau is the proper time of the excited nucleus and V its interaction with the electromagnetic 
  + field (see multipole module) of the collision partner. 
+ +
+ + Nuclear excitation is optional. The surface of the nucleus is described by R + sum_mu delta(lambda,mu) * Y*(lambda,mu). An optical 
+ + potential U(r) = V(r)-i*W(r) that follows this surface has the additional part
+ +
+ +    -dU/dr * sum_mu delta(lambda,mu) * Y*(lambda,mu)(direction of the collision partner)
+ +
+ + in first order of the deformation length delta. It has the same structure as the electric multipoles, so it only adds another 
+ + term to V(tau). This term isn't hermitian because of W. U and the distance are defined in the center of mass system. 
+ + The undeformed potential is a common factor of all amplitudes and not included here (see absorption module).
  +/
 module excitation;
 
@@ -13,6 +22,7 @@ import kinematics;
 import trajectory;
 import dynamics;
 import multipole;
+import absorption : LocalPotential;
 static import winther_alder;
 
 struct Level
@@ -40,11 +50,37 @@ struct MatrixElement
 	double internal_value() const { return pole.type == 'M' ? value*NatureConstants.muN : value; }
 }
 
+/+ Reduced matrix element <from||delta(lambda)||to> [fm] of the deformation length, same conventions as in MatrixElement.
+ + It is the usual deformation length (beta*R) if the spin of the level "from" is 0.
+ +/
+struct DeformationLength
+{
+	int from, to, lambda;
+	double value;
+}
+
 /// a nucleus with its levels. Level 0 is the initial state.
 struct Nucleus
 {
 	Level[]         levels;
 	MatrixElement[] matrix_elements;
+	DeformationLength[] deformation_lengths; // only needed for nuclear excitation, if they are different from the default
+
+	/+ Reduced deformation length [fm] for one of the matrix elements. By default, protons and neutrons move together: a charged 
+	 + sphere with radius R and deformation length delta has the multipole moment 3/(4*pi)*Z*R^(lambda-1)*delta.
+	 + This is not possible for lambda=1, because it would only move the whole nucleus.
+	 +/
+	double deformation_length(size_t i, int A, int Z) const {
+		auto me = matrix_elements[i];
+		if (me.pole.type != 'E') return 0;
+		foreach(d;deformation_lengths) if (d.lambda == me.pole.lambda) {
+			if (d.from == me.from && d.to == me.to) return d.value;
+			if (d.from == me.to && d.to == me.from) return d.value * (((levels[d.from].twoI-levels[d.to].twoI)/2) % 2 ? -1 : 1);
+		}
+		if (me.pole.lambda == 1) return 0;
+		return 4*PI*me.value/(3*Z*nuclear_radius(A)^^(me.pole.lambda-1));
+	}
+	static double nuclear_radius(int A) { return 1.2*cbrt(cast(double)A); }
 
 	void check() const {
 		import std.format, std.exception;
@@ -61,13 +97,19 @@ struct Nucleus
 				enforce(other.pole != pole || !((other.from == from && other.to == to) || (other.from == to && other.to == from)),
 					name ~ ": defined more than once");
 		}
+		foreach(d;deformation_lengths) with(d) {
+			bool found = false;
+			foreach(me;matrix_elements) if (me.pole == Multipolarity('E',lambda) && 
+				((me.from == from && me.to == to) || (me.from == to && me.to == from))) found = true;
+			enforce(found, format("deformation length %s:%s:%s: there is no matrix element E%s for this transition (it can be 0)", from, to, lambda, lambda));
+		}
 	}
 }
 
 /// parameters of the numerical solution
 struct ExcitationSettings
 {
-	double accuracy = 1e-12; // absolute accuracy of the amplitudes. Probabilities below accuracy^2 are only noise
+	double accuracy;     // absolute accuracy of the amplitudes, default is 1e-12, or 1e-10 with nuclear excitation. Probabilities below accuracy^2 are only noise
 	double window   = 1;     // scale factor for the integration time
 }
 
@@ -82,9 +124,10 @@ class CoupledChannels
 {
 	private {
 		struct Substate { int level, twoM; }
-		struct Coupling { // V_rs contains e^2*S[pole][mu_index]*factor, V_sr the complex conjugate of that
+		struct Coupling { // V_rs contains e^2*S[pole][mu_index]*factor, V_sr the complex conjugate of that.
+		                  // Same for the nuclear part, with the deformation length in nuclear_factor
 			int r, s, pole, mu_index;
-			double factor, omega; // omega = (E_r-E_s)/hbar
+			double factor, nuclear_factor, omega; // omega = (E_r-E_s)/hbar
 			bool hermitian_partner;
 		}
 		CollisionDynamics  dyn;
@@ -94,18 +137,20 @@ class CoupledChannels
 		Coupling[]         couplings;
 		MultipoleExpansion expansion;
 		Complex!double[][] S;
+		const LocalPotential potential; // for nuclear excitation
 		int                n_initial; // number of magnetic substates of the initial level
 		double             t0, tau0, t_max;
 	}
 
-	/// n is the index of the excited nucleus (0=projectile, 1=target)
-	this(CollisionDynamics dyn, int n, const Nucleus nucleus) {
+	/// n is the index of the excited nucleus (0=projectile, 1=target). Nuclear excitation is included if there is a potential
+	this(CollisionDynamics dyn, int n, const Nucleus nucleus, const LocalPotential potential = LocalPotential()) {
 		import gsl_import;
 		import std.algorithm;
 		nucleus.check();
 		this.dyn     = dyn;
 		this.n       = n;
 		this.nucleus = nucleus;
+		this.potential = potential;
 		int[] first_state;
 		foreach(i,level;nucleus.levels) {
 			first_state ~= cast(int)states.length;
@@ -118,16 +163,18 @@ class CoupledChannels
 		expansion = MultipoleExpansion(poles);
 		S         = expansion.allocate();
 
-		foreach(me;nucleus.matrix_elements) {
+		foreach(i,me;nucleus.matrix_elements) {
 			// r is a substate of level "to", s is a substate of level "from"
 			int Ir = nucleus.levels[me.to].twoI, Is = nucleus.levels[me.from].twoI, l = me.pole.lambda;
-			double reduced = me.internal_value * (((Ir-Is)/2) % 2 ? -1 : 1); // = <r||M||s>
+			double sign    = ((Ir-Is)/2) % 2 ? -1 : 1; // <r||M||s> = sign*<s||M||r>
+			double reduced = sign*me.internal_value;
+			double length  = potential.empty ? 0 : sign*nucleus.deformation_length(i, n == 0 ? dyn.tps.Ap : dyn.tps.At, n == 0 ? dyn.tps.Zp : dyn.tps.Zt);
 			foreach(r;first_state[me.to]..first_state[me.to]+Ir+1) foreach(s;first_state[me.from]..first_state[me.from]+Is+1) {
 				int Mr = states[r].twoM, Ms = states[s].twoM, mu = (Mr-Ms)/2;
 				if (abs(mu) > l) continue;
-				double factor = (((Ir-Mr)/2) % 2 ? -1 : 1) * gsl_sf_coupling_3j(Ir,2*l,Is, -Mr,2*mu,Ms) * reduced;
-				if (factor == 0) continue;
-				couplings ~= Coupling(r, s, cast(int)poles.countUntil(me.pole), l+mu, factor, 
+				double factor = (((Ir-Mr)/2) % 2 ? -1 : 1) * gsl_sf_coupling_3j(Ir,2*l,Is, -Mr,2*mu,Ms);
+				if (factor*reduced == 0 && factor*length == 0) continue;
+				couplings ~= Coupling(r, s, cast(int)poles.countUntil(me.pole), l+mu, factor*reduced, factor*length,
 				                      (nucleus.levels[me.to].E-nucleus.levels[me.from].E)/NatureConstants.hbar, me.from != me.to);
 			}
 		}
@@ -155,19 +202,40 @@ class CoupledChannels
 		double strength = switch_function((t-t0)/t_max) * NatureConstants.ahc/NatureConstants.hbar * frame.dtaudt;
 		if (strength == 0) return 0;
 		expansion.calculate(dyn, n, frame, ys[dim-1], S);
+
+		double[2] dU = 0;
+		double cos_theta, phi_r;
+		if (!potential.empty) {
+			// direction of the other nucleus relative to the non-rotating axes
+			double rate;
+			Vec    r = dyn.partner_cm(n, t, rate);
+			double R = r.length, ct = cos(ys[dim-1]), st = sin(ys[dim-1]);
+			dU[]      = potential.derivative(R)[] * (switch_function((t-t0)/t_max)/NatureConstants.hbar*rate);
+			cos_theta = fmax(-1, fmin(1, (ct*r[0]+st*r[1])/R));
+			phi_r     = ct*r[1]-st*r[0] < 0 ? PI : 0;
+		}
 		foreach(ref cpl;couplings) {
 			double phi = cpl.omega*(frame.tau-tau0);
-			// Q = V_rs/(i*hbar) * exp(i*omega*tau)
-			auto Q = S[cpl.pole][cpl.mu_index] * complex(cos(phi),sin(phi)) * complex(0,-cpl.factor*strength);
+			auto   e   = complex(cos(phi),sin(phi));
+			// Q = V_rs/(i*hbar) * exp(i*omega*tau), P is the same for V_sr
+			auto Q = S[cpl.pole][cpl.mu_index] * e * complex(0,-cpl.factor*strength);
+			auto P = -Q.conj;
+			if (cpl.nuclear_factor != 0 && (dU[0] != 0 || dU[1] != 0)) {
+				int  l = expansion.poles[cpl.pole].lambda;
+				auto X = Ylm(l, cpl.mu_index-l, cos_theta, phi_r).conj * e * cpl.nuclear_factor;
+				auto f = complex(dU[1], dU[0]); // = i*d(V-i*W)/dr
+				Q += f*X;
+				P += f*X.conj;
+			}
 			foreach(i;0..n_initial) {
 				auto y  = ys    + 2*N*i;
 				auto dy = dydts + 2*N*i;
 				size_t r = 2*cpl.r, s = 2*cpl.s;
 				dy[r]   += Q.re*y[s] - Q.im*y[s+1];
 				dy[r+1] += Q.re*y[s+1] + Q.im*y[s];
-				if (cpl.hermitian_partner) { // factor -conj(Q)
-					dy[s]   += -Q.re*y[r]   - Q.im*y[r+1];
-					dy[s+1] += -Q.re*y[r+1] + Q.im*y[r];
+				if (cpl.hermitian_partner) {
+					dy[s]   += P.re*y[r]   - P.im*y[r+1];
+					dy[s+1] += P.re*y[r+1] + P.im*y[r];
 				}
 			}
 		}
@@ -201,7 +269,7 @@ class CoupledChannels
 		size_t N   = states.length;
 		size_t dim = 2*N*n_initial+1;
 		auto step    = gsl_odeiv2_step_alloc(gsl_odeiv2_step_rk8pd, dim);
-		auto control = gsl_odeiv2_control_y_new(settings.accuracy, 0.0);
+		auto control = gsl_odeiv2_control_y_new(isNaN(settings.accuracy) ? (potential.empty ? 1e-12 : 1e-10) : settings.accuracy, 0.0);
 		auto evolve  = gsl_odeiv2_evolve_alloc(dim);
 		scope(exit) {
 			gsl_odeiv2_evolve_free(evolve);
@@ -269,6 +337,7 @@ version(unittest) {
 	import std.algorithm : cartesianProduct;
 	import std.array     : array;
 	import std.parallelism : parallel; // the tests take some time, so run independent cases in parallel
+	import absorption : WoodsSaxon;
 	private ExcitationResult excite(string mode, TrajectoryParameters tps, int n, const Nucleus nucleus, double accuracy = 1e-11) {
 		auto dyn = simulate(mode, tps, 1e-9, 1e6);
 		return new CoupledChannels(dyn, n, nucleus).run(ExcitationSettings(accuracy));
@@ -364,4 +433,85 @@ unittest {
 		assert(fabs(deviation[0]) < 3*0.02^^2);
 		assert(isClose(deviation[1]/deviation[0], 4, 0.05));
 	}
+}
+unittest { 
+	/+ Nuclear excitation, exact solution: if all levels of a rotor have the energy 0, its axis xi doesn't move during the collision. The 
+	 + amplitude for any orientation is exp(-i/hbar*int V(xi) dt), and the amplitude of a level its projection on Y(I,M)(xi)
+	 +/
+	import std.algorithm : min;
+	enum double delta = 0.9, b = 8.5;
+	Nucleus nuc;
+	foreach(I;0..7) nuc.levels ~= Level(0,4*I); // spins 0,2,4,...
+	double sign(int n) { return n%2 ? -1 : 1; }
+	foreach(i;0..nuc.levels.length) foreach(j;i..min(i+2,nuc.levels.length)) {
+		import gsl_import;
+		int I = 2*cast(int)i, J = 2*cast(int)j;
+		if (J == 0) continue;
+		double Y = sign(I)*sqrt((2*I+1)*5*(2*J+1)/(4*PI))*gsl_sf_coupling_3j(2*I,4,2*J,0,0,0); // <I||Y2||J>
+		nuc.matrix_elements     ~= MatrixElement(cast(int)i,cast(int)j,Multipolarity('E',2),0);
+		nuc.deformation_lengths ~= DeformationLength(cast(int)i,cast(int)j,2,delta*sqrt(4*PI/5)*Y);
+	}
+	auto U = LocalPotential([new WoodsSaxon(40,8.5,0.7)], [new WoodsSaxon(30,9,0.8)]);
+	foreach(n;0..2) foreach(frame;[ReferenceFrame.lab, ReferenceFrame.cm]) {
+		auto tps = TrajectoryParameters(40,60,20,28,0.5,b,frame,false);
+		auto dyn = simulate("straightline", tps, 1e-9, 1e6);
+		auto r   = new CoupledChannels(dyn, n, nuc, U).run(ExcitationSettings(1e-10));
+
+		// F[mu] = 1/hbar * int dt dU/dr * Y*(2,mu)(direction of the partner)
+		Complex!double[5] F = complex(0.0,0.0);
+		double v = dyn.closing_velocity_cm;
+		foreach(k;-400..401) {
+			double z = 0.1*k*(n == 0 ? -1 : 1), R = hypot(b,z);
+			auto   d = U.derivative(R);
+			foreach(mu;-2..3) F[mu+2] += Ylm(2,mu,z/R,n == 0 ? PI : 0).conj * complex(d[0],-d[1]) * (0.1/v/NatureConstants.hbar);
+		}
+		auto x = new double[40], w = new double[40];
+		gauss_legendre(x, w);
+		size_t state = 0;
+		double sum = 0;
+		foreach(level;nuc.levels[0..4]) foreach(M;-level.twoI/2..level.twoI/2+1) {
+			auto a = complex(0.0,0.0);
+			foreach(i;0..40) foreach(j;0..40) {
+				double phi = 2*PI*j/40;
+				auto   V   = complex(0.0,0.0);
+				foreach(mu;-2..3) V += F[mu+2]*Ylm(2,mu,x[i],phi)*(-delta*sqrt(4*PI/5));
+				auto   e   = V*complex(0,-1);
+				a += Ylm(level.twoI/2,M,x[i],phi).conj * exp(e.re)*complex(cos(e.im),sin(e.im)) * (w[i]*2*PI/40/sqrt(4*PI));
+			}
+			assert(abs(r.amplitudes[0][state]-a) < 1e-5);
+			sum += a.sqAbs;
+			++state;
+		}
+		assert(r.level_probability[2] > 1e-3 && fabs(sum-1) > 0.1); // the absorptive part doesn't conserve the probability
+	}
+}
+unittest { // nuclear and Coulomb excitation: independent of the reference frame. Without a potential nothing changes
+	auto nuc = complicated_nucleus;
+	auto U   = LocalPotential([new WoodsSaxon(60,11.5,0.7)], [new WoodsSaxon(50,11.5,0.7)]);
+	foreach(args;parallel(cartesianProduct(["classical","relativistic"],[0,1]).array, 1)) {
+		int n = args[1];
+		auto tps = TrajectoryParameters(80,197,36,79,0.5,13.5);
+		auto dyn = simulate(args[0], tps, 1e-9, 1e6);
+		auto run = (CollisionDynamics d, LocalPotential U) => new CoupledChannels(d, n, nuc, U).run(ExcitationSettings(1e-10));
+		auto lab = run(dyn, U), coulomb = run(dyn, LocalPotential()), zero = run(dyn, LocalPotential([new WoodsSaxon(0,11.5,0.7)]));
+		tps.frame = ReferenceFrame.cm;
+		auto cm  = run(simulate(args[0], tps, 1e-9, 1e6), U);
+		foreach(i,P;lab.level_probability) {
+			// the axes of the two systems are slightly rotated relative to each other
+			assert(fabs(P-cm.level_probability[i]) < 1e-5);
+			assert(coulomb.level_probability[i] == zero.level_probability[i] || fabs(coulomb.level_probability[i]-zero.level_probability[i]) < 1e-9);
+		}
+		assert(fabs(lab.level_probability[1]/coulomb.level_probability[1]-1) > 0.05);
+	}
+}
+unittest { // default for the deformation length
+	auto nuc = Nucleus([Level(0,0),Level(0.6166,4),Level(1,2)], [MatrixElement(0,1,Multipolarity('E',2),61.8),MatrixElement(0,2,Multipolarity('E',1),1),MatrixElement(1,2,Multipolarity('E',1),1)]);
+	double R = 1.2*cbrt(80.0);
+	assert(isClose(3/(4*PI)*36*R*nuc.deformation_length(0,80,36), 61.8) && nuc.deformation_length(1,80,36) == 0);
+	nuc.deformation_lengths = [DeformationLength(1,0,2,1.3), DeformationLength(2,1,1,0.2)];
+	nuc.check();
+	assert(nuc.deformation_length(0,80,36) == 1.3 && nuc.deformation_length(2,80,36) == -0.2);
+	import std.exception;
+	nuc.deformation_lengths ~= DeformationLength(0,1,3,1);
+	assertThrown(nuc.check());
 }
