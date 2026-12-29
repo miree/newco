@@ -340,6 +340,25 @@ forced to use a straight line and the matrix element is small. So it is mainly c
 approximately that the projectile loses the excitation energy (*symmetrization*), which is missing here and in newco. An estimate of this effect for the example is 12% at 1 MeV/u, 2% at 2 MeV/u and 0.4% at 5 MeV/u. 
 The option `--mode classical` of newco is almost the same calculation, but it uses the correct relativistic velocity.
 
+### The giant dipole resonance
+
+Every nucleus can do something else than rotate or change its shape: all protons can swing against all neutrons. This is the *giant dipole resonance* (GDR). For <sup>80</sup>Kr its 
+energy is about 17 MeV. The electric field pulls only at the protons, so it always acts on this motion, too. The option `--gdr` takes this into account. There are two consequences for the 2<sup>+</sup> state:
+
+* **Loss.** In a fast and close collision the kick is short enough to really excite the GDR. Such a nucleus usually emits a neutron and is not seen any more in the 2<sup>+</sup> state. In our example this 
+  happens with 9% probability at b = 13 fm, but only 0.2% at 25 fm.
+* **Polarization.** Even if the nucleus has no 17 MeV in the end, its protons and neutrons are pulled apart a bit during the collision. A deformed nucleus is polarized more easily along 
+  its long axis, so the field turns this axis towards the partner. The quadrupole force does the opposite, it pushes the positive tips away. The polarization cancels a part of the 
+  excitation. In quantum mechanics this is the interference of 0<sup>+</sup> → 2<sup>+</sup> with 0<sup>+</sup> → GDR → 2<sup>+</sup>. An oblate nucleus shows the same reduction, because both forces change their sign.
+
+The probability of the 2<sup>+</sup> state at 156 MeV/u is reduced by 20% at b = 13 fm, 13% at 16 fm and 6% at 25 fm. The cross section (with absorption) gets 11% smaller: about 4% by loss and 7% by polarization.
+
+The programs for low energies (COULEX, GOSIA, CLX) contain the polarization, too, as a small correction of the quadrupole force. This is possible if the collision is much slower than the oscillation of the GDR. 
+At 4 MeV/u newco gives the same reduction of 3%. Fast collisions are not slow compared to the GDR, so the states of the GDR have to be part of the coupled channels calculation.
+
+*How certain is this?* Energy and strength of the GDR are well known. How much its energy depends on the direction is taken from the deformation of the nucleus, which itself 
+follows from the E2 matrix elements. This works well for strongly deformed nuclei. For others it is an assumption, and `--gdr-coupling` shows how important it is. The width of the GDR (some MeV) is neglected.
+
 #### In formulas
 
 The amplitudes $a_n$ of all substates $n$ change with the proper time $\tau$ of the nucleus like
@@ -366,6 +385,18 @@ $$ \xi = \frac{\omega b}{\gamma v} $$
 
 For $\xi \gg 1$ the probability decreases exponentially. In the example $\xi = 0.08$ at 156 MeV/u, and 0.8 at 5 MeV/u (for b = 15 fm, with the corrected impact parameter $b'$). For a straight line, the integral has an analytic solution with Bessel 
 functions $K_\mu(\xi)$ [2]. Newco prints this result for comparison.
+
+*Giant dipole resonance.* A vibration with spin 1 is added to each low-lying level $I$, which gives states $|(I1)J\rangle$ with $J = I-1, I, I+1$. The energy of the vibration is proportional to $1/R$ in the direction 
+of the oscillation. With the deformation $\alpha_{2\mu} = 4\pi M(E2,\mu)/(3ZR^2)$ of the surface it becomes, in first order, the operator
+
+$$ H = E_{GDR}\left(1-\sum_\mu \alpha^*_{2\mu} T_{2\mu}\right) , \qquad \langle 1\Vert T_2\Vert 1\rangle = \tfrac{5}{2}\langle 1\Vert Y_2\Vert 1\rangle = -\tfrac{5}{2}\sqrt{\tfrac{3}{2\pi}} $$
+
+$T$ acts on the vibration, and $\alpha$ mixes different $I$ with the same $J$. For a rotor with deformation $\beta$ this gives the known splitting into the energies $E_{GDR}(1-0.63\beta)$ and $E_{GDR}(1+0.32\beta)$ for the oscillation along and across the 
+axis. The matrix elements between a level and the eigenstates $n$ of $H$ (plus the energy of the levels) are
+
+$$ \langle nJ\Vert M(E1)\Vert I\rangle = \sqrt{\frac{2J+1}{3}S}\ \langle nJ|H^{-1/2}|(I1)J\rangle , \qquad S = \sum_n E_n B(E1) = \frac{9\hbar^2}{8\pi m}\frac{NZ}{A}e^2 $$
+
+with the Thomas-Reiche-Kuhn sum rule $S$. The factor $H^{-1/2}$ gives each direction the same share of $S$.
 
 *Why M = ±2?* If $\omega$ is negligible, only the time integral of the field is important. For a fast charge on a straight line, this is the field of a charged wire in the two dimensions $x, y$ perpendicular to the beam. The quadrupole part of 
 its potential is $x^2-y^2$, a combination of $Y_{2,2}$ and $Y_{2,-2}$ without any other component.
@@ -568,6 +599,9 @@ with $B$ in units of fm<sup>2λ</sup>. The lifetime is $\hbar$ divided by the su
 | excitation, `--mode classical` | the same, but with the relativistic velocity | agrees within about 10<sup>-4</sup>, 1 to 30 MeV/u |
 | excitation, full calculation at high energy | the same (b = 15 fm, total probability) | 2.7% difference at 156 MeV/u, 0.5% at 1 GeV/u |
 | excitation cross section for b > 15 fm | the same | the analytic result is 32% too low at 10 MeV/u, 9% at 50 MeV/u, 3% at 156 MeV/u, 0.1% at 1 GeV/u |
+| excitation in two steps, `--mode classical` | program CLX, <sup>80</sup>Kr with <sup>208</sup>Pb at 2.5 and 4 MeV/u, 2<sup>+</sup> and 4<sup>+</sup> with very small energies | agrees within 0.15% |
+| polarization by the giant dipole resonance | static polarization in CLX, 2.5 and 4 MeV/u | reduction of 3%, difference less than 0.7% of the probability |
+| polarization by the giant dipole resonance | independent calculation (Python) for a rotor, 156 MeV/u, b = 13 to 25 fm | agrees within 1% of the probability if the static moment of the rotor is given |
 | nuclear reactions | independent calculation (Python), and measured <sup>12</sup>C+<sup>12</sup>C cross sections | same as the independent calculation, 4 to 8% above the data |
 | nuclear excitation, straight line | exact result for a rotor whose levels have no energy, each substate, up to spin 6 | amplitudes agree within 10<sup>-5</sup> |
 | differential cross section with nuclear excitation | independent calculation (Python), weak excitation on a straight line | agrees within 0.1% |
@@ -582,6 +616,7 @@ Many more tests are built in (`make test`).
 * *Energy loss due to the excitation, and due to radiation.* The trajectory doesn't know about the excitation.
 * *Size of the partner.* It is treated as a point charge. This is correct as long as the nuclei don't overlap.
 * *Size of the nucleus compared to the contracted field.* If b/γ gets smaller than the nuclear radius (several GeV/u), excitation in several steps isn't reliable any more. There will be a warning.
+* *Giant dipole resonance.* It is only included with `--gdr`, without its width.
 * *Loss of alignment before the decay.* The magnetic field of the atomic electrons can turn the spin of the nucleus (*deorientation*).
 * *Direction of the scattered nucleus.* For the Doppler effect it is assumed to move along the beam.
 

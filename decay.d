@@ -9,7 +9,8 @@
  + beam and the direction of the scattered nucleus is neglected in the transformation into the laboratory system.
  +
  + Only transitions with given matrix elements are considered. Internal conversion is included if the coefficients are given.
- + Deorientation by hyperfine fields is not included.
+ + Deorientation by hyperfine fields is not included. The giant dipole resonance is assumed to decay by emission of nucleons, i.e. those
+ + nuclei are lost.
  +/
 module decay;
 
@@ -110,7 +111,7 @@ GammaLine[] gamma_decay(const Nucleus nucleus, const double[] populations, const
 		return 0;
 	}
 	GammaLine[] lines;
-	auto order = iota(cast(int)levels.length).array;
+	auto order = iota(cast(int)nucleus.low_levels.length).array;
 	order.sort!((i,j) => levels[i].E > levels[j].E);
 	foreach(i;order) if (i != 0) {
 		GammaLine[] decays;

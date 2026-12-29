@@ -81,6 +81,23 @@ the same conventions as `--me`, i.e. the usual deformation length beta*R if the 
 
 The potential is expanded to first order of the deformation, and the attraction doesn't change the trajectory. 
 
+# Giant dipole resonance
+`--gdr` includes the coupling to the giant dipole resonance (GDR), where protons and neutrons oscillate against each other. It changes the excitation of 
+the low-lying levels, because some nuclei are really excited to the GDR and get lost, and because the electric field polarizes the nucleus. For 80Kr on 197Au at 
+156 MeV/u the cross section of the 2+ state gets about 10% smaller (depends on the absorption). 
+
+	./newco -p 80Kr -t 197Au -E 156 -b 7 --bmax 200 --steps 40 --mode relativistic \
+		--level 0:0+ --level 0.6166:2+ --me 0:1:E2:61.8 --absorption trhorho --gdr
+
+No other input is needed: the states follow from A, Z and the E2 matrix elements. The result contains the total probability of the GDR in addition to the levels. 
+The calculation is about 4 times slower.
+
+	--gdr-energy E       energy [MeV], default 31.2 A^(-1/3) + 20.6 A^(-1/6)
+	--gdr-strength X     E1 strength in units of the Thomas-Reiche-Kuhn sum rule, default 1
+	--gdr-coupling X     scale factor for the influence of the deformation on the GDR, default 1. This is the least certain part. 0: only loss of nuclei
+
+Static moments (`--me 1:1:E2:...`) have a small influence, too. Not included: width of the GDR, transitions between GDR states, and gamma decay of the GDR. 
+
 # Differential cross sections
 `--distribution NAME` (together with `--bmax` and `--absorption`) writes dsigma/dOmega of elastic and inelastic scattering of the projectile into a file. There are two 
 results: the classical one from the relation between impact parameter and angle, and one with interference between all impact parameters (eikonal approximation, 
@@ -135,6 +152,7 @@ The physics is explained from the ground up, with pictures, in [doc/physics.md](
 * **Excitation** (`excitation.d`): coupled equations for all magnetic substates, in proper time of the nucleus.
 
 * **Nuclear excitation** (`excitation.d`): another, non-hermitian term in the same equations, derivative of the optical potential times deformation length.
+* **Giant dipole resonance** (`giant_dipole.d`): a dipole oscillation coupled to each low-lying level, its energy depends on the direction relative to the deformed surface.
 * **Interference between impact parameters** (`eikonal.d`): Bessel transform of the amplitudes with Coulomb and nuclear phase.
 
 Not included: radiation reaction, influence of the real part of the nuclear potential on the trajectory, and influence of the excitation on the trajectory (energy loss).

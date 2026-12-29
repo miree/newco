@@ -16,6 +16,7 @@ import trajectory;
 import dynamics;
 import multipole;
 import excitation;
+import giant_dipole;
 import absorption;
 import folding;
 import angular_cut;
@@ -149,10 +150,18 @@ Collision collide(TrajectoryParameters tps, string mode, const Settings settings
 	return result;
 }
 
+/// probability to be in one of the states of the giant dipole resonance
+double giant_probability(const Collision c, const Settings settings) {
+	return c.excitation.level_probability[settings.nucleus.low_levels.length..$].sum;
+}
+
 double source_charge(TrajectoryParameters tps, const Settings settings) { return settings.excited == 0 ? tps.Zt : tps.Zp; }
 
 double winther_alder_probability(TrajectoryParameters tps, const Settings settings, int level) {
 	return excitation.winther_alder_probability(settings.nucleus, level, tps.beta, tps.b_recoil, source_charge(tps, settings));
+}
+double winther_alder_giant(TrajectoryParameters tps, const Settings settings) {
+	return excitation.winther_alder_probability_giant(settings.nucleus, tps.beta, tps.b_recoil, source_charge(tps, settings));
 }
 /+ In a strongly contracted field, large virtual excitations happen for a very short time during the collision. They
  + are described correctly only if the field doesn't change much over the size of the nucleus.
@@ -188,7 +197,7 @@ void report(TrajectoryParameters tps, const Settings settings) {
 		writefln("%-14s %12.6g %14.6g %14.6g %14s", mode, dmin, theta_cm, theta_lab, 
 			settings.potential ? format("%.6e", results[i].transmission) : "");
 
-	auto levels = settings.nucleus.levels;
+	auto levels = settings.nucleus.low_levels;
 	if (levels.length == 0) return;
 	if (results.any!(r => r.transmission > 1e-3)) check_field_extension(tps, settings);
 	writefln("\nexcitation probabilities of the %s%s", settings.excited == 0 ? "projectile" : "target",
@@ -208,6 +217,11 @@ void report(TrajectoryParameters tps, const Settings settings) {
 			foreach(ref r;results) writef(" %14.6e", r.excitation.state_probability[s]);
 			writeln();
 		}
+	}
+	if (settings.nucleus.n_giant) {
+		writef("%5s %10s %6s %6s", "GDR", "", "", "");
+		foreach(ref r;results) writef(" %14.6e", giant_probability(r, settings));
+		writefln(" %14.6e", winther_alder_giant(tps, settings));
 	}
 }
 
@@ -290,7 +304,8 @@ class Scan
 	/// all results as a table
 	void print_table() {
 		size_t M    = settings.modes.length;
-		auto levels = settings.nucleus.levels;
+		auto levels = settings.nucleus.low_levels;
+		bool giant  = settings.nucleus.n_giant > 0;
 		string[] names = ["E[MeV/u]", "beta", "b[fm]"];
 		foreach(mode;settings.modes) names ~= ["dmin_"~mode, "theta_cm_"~mode, "theta_lab_"~mode];
 		names ~= "theta_cm_rutherford";
@@ -298,6 +313,10 @@ class Scan
 		foreach(l;1..levels.length) {
 			foreach(mode;settings.modes) names ~= format("P%s_%s", l, mode);
 			names ~= format("P%s_winther_alder", l);
+		}
+		if (giant) {
+			foreach(mode;settings.modes) names ~= "PGDR_"~mode;
+			names ~= "PGDR_winther_alder";
 		}
 		writeln("#", names.enumerate(1).map!(n => format("%24s", format("%s:%s", n[0], n[1]))).join(" "));
 		foreach(i,tps;points) {
@@ -308,6 +327,10 @@ class Scan
 			foreach(l;1..levels.length) {
 				foreach(ref r;results[i*M..(i+1)*M]) row ~= r.excitation.level_probability[l];
 				row ~= winther_alder_probability(tps, settings, cast(int)l);
+			}
+			if (giant) {
+				foreach(ref r;results[i*M..(i+1)*M]) row ~= giant_probability(r, settings);
+				row ~= winther_alder_giant(tps, settings);
 			}
 			writeln(" ", row.map!(x => format("%24.12g", x)).join(" "));
 		}
@@ -322,7 +345,7 @@ double average(Scan[] scans, scope double delegate(Scan) f) {
 
 /// cross sections for scans of the impact parameter, averaged over the energies in the target
 void report_cross_sections(Scan[] scans, const Settings settings) {
-	auto   levels = settings.nucleus.levels;
+	auto   levels = settings.nucleus.low_levels;
 	auto   b      = scans[0].b;
 	if (settings.potential) {
 		writefln("# reaction cross sections in mbarn, assuming complete absorption for b < %.6g fm", b[0]);
@@ -333,7 +356,7 @@ void report_cross_sections(Scan[] scans, const Settings settings) {
 				stderr.writefln("Warning: %s: transmission at b=%.4g fm is still %.2g. Start at a smaller impact parameter to get correct cross sections", mode, b[0], T);
 		}
 	}
-	if (levels.length < 2) return;
+	if (levels.length < 2 && !settings.nucleus.n_giant) return;
 	writefln("# cross sections for impact parameters from %.6g to %.6g fm in mbarn%s", b[0], b[$-1],
 		settings.potential ? potential_text(settings) : "");
 	foreach(l;1..levels.length) {
@@ -343,6 +366,11 @@ void report_cross_sections(Scan[] scans, const Settings settings) {
 		writefln("# level %s %14s %14.6g", l, "Winther/Alder", scans.average(s => 10*integrate_cross_section(b, s.winther_alder(l))));
 		writefln("# level %s %14s %14.6g (above b = %.6g fm, not included in the numbers above)", l, "Winther/Alder", 
 			scans.average(s => 10*winther_alder_cross_section(settings.nucleus, cast(int)l, s.points[$-1].beta, s.points[$-1].b_recoil, source_charge(s.points[$-1], settings))), b[$-1]);
+	}
+	if (settings.nucleus.n_giant) {
+		foreach(m,mode;settings.modes) 
+			writefln("# GDR     %14s %14.6g", mode, scans.average(s => 10*integrate_cross_section(b, s.column(m, (ref r) => giant_probability(r, settings)))));
+		writefln("# GDR     %14s %14.6g", "Winther/Alder", scans.average(s => 10*integrate_cross_section(b, s.points.map!(p => winther_alder_giant(p, settings)).array)));
 	}
 	if (settings.use_cut) report_cut(scans, settings);
 	if (settings.distribution_file.length) report_distribution(scans, settings);
@@ -354,7 +382,7 @@ void report_cut(Scan[] scans, const Settings settings) {
 	writefln("# cross sections for projectile scattering angles from %.6g to %.6g degree (%s system) in mbarn%s", settings.cut.min*180/PI, 
 		settings.cut.max*180/PI, settings.cut.cm ? "cm" : "lab", settings.potential ? potential_text(settings) : "");
 	if (settings.cut.resolution > 0) writefln("# including an angular resolution of sigma = %.3g degree (projected on a plane)", settings.cut.resolution*180/PI);
-	foreach(l;1..settings.nucleus.levels.length) {
+	foreach(l;1..settings.nucleus.low_levels.length) {
 		void print(string name, scope double[] delegate(Scan) P, scope double[] delegate(Scan) theta) {
 			double sum = 0, b_min, b_max;
 			bool   problem = false;
@@ -380,7 +408,7 @@ void report_cut(Scan[] scans, const Settings settings) {
 void report_distribution(Scan[] scans, const Settings settings) {
 	import std.parallelism;
 	import std.range : iota;
-	size_t M = settings.modes.length, L = settings.nucleus.levels.length;
+	size_t M = settings.modes.length, L = settings.nucleus.low_levels.length;
 	bool   cm = settings.cut.cm;
 	string frame = cm ? "cm" : "lab";
 	double sigma = settings.cut.resolution;
@@ -394,7 +422,7 @@ void report_distribution(Scan[] scans, const Settings settings) {
 		foreach(s;scans) {
 			auto par = WaveParameters.create(s.points[0], mode != "classical" && mode != "magnetic");
 			eikonals ~= new Eikonal(par, s.b, mode == "straightline" ? s.angles_cm_relativistic : s.column(m, (ref r) => r.trajectory.theta_cm),
-				iota(s.points.length).map!(i => s.results[i*M+m].phase).array, settings.nucleus.levels.map!(l => l.twoI).array,
+				iota(s.points.length).map!(i => s.results[i*M+m].phase).array, settings.nucleus.low_levels.map!(l => l.twoI).array,
 				iota(s.points.length).map!((i) { Complex!double[][] a = s.results[i*M+m].excitation.amplitudes; return a; }).array);
 			auto convert = (double t) => cm ? t : par.lab_angle(t);
 			theta_min = fmax(theta_min, convert(eikonals[$-1].min_angle));
@@ -499,7 +527,7 @@ void report_gammas(Scan[] scans, const Settings settings) {
 			return 10*(settings.use_cut ? integrate_with_cut(s.b, P, s.angles(m), settings.cut).integral : integrate_cross_section(s.b, P));
 		});
 		auto lines = gamma_decay(settings.nucleus, sigma, settings.conversions);
-		foreach(l;1..settings.nucleus.levels.length) if (!lines.canFind!(line => line.from == l))
+		foreach(l;1..settings.nucleus.low_levels.length) if (!lines.canFind!(line => line.from == l))
 			stderr.writefln("Warning: level %s has no gamma decay, because there is no matrix element to a lower level", l);
 		foreach(line;lines) {
 			double lifetime = NatureConstants.hbar/line.level_width*1e-9; // [ps]
@@ -558,6 +586,8 @@ int main(string[] args) {
 		bool   compare, no_recoil, no_multiple_scattering;
 		double E, Emax, bmax, thickness, exit_energy, resolution = 0;
 		int    steps = 50;
+		bool   gdr;
+		GiantDipole giant;
 
 		Settings settings;
 		TrajectoryParameters traj_pars;
@@ -579,6 +609,10 @@ int main(string[] args) {
 				"level", "add a level energy[MeV]:spin[parity], e.g. 0.6166:2+  First one is the initial state", &levels,
 				"me", "add a reduced matrix element from:to:multipolarity:value, e.g. 0:1:E2:61.8  Units are e*fm^L (EL) and muN*fm^(L-1) (ML)", &matrix_elements,
 				"excite", "nucleus that has these levels: projectile|target", &excite,
+				"gdr", "include coupling to the giant dipole resonance, with states calculated from A, Z and the E2 matrix elements. It changes the excitation of the other levels", &gdr,
+				"gdr-energy", "with --gdr: energy of the giant dipole resonance [MeV] (default: 31.2 A^(-1/3) + 20.6 A^(-1/6))", &giant.energy,
+				"gdr-strength", "with --gdr: E1 strength in units of the sum rule (default: 1)", &giant.strength,
+				"gdr-coupling", "with --gdr: scale factor for the influence of the deformation on the giant dipole resonance (default: 1). With 0 only the loss of nuclei by real excitation is left", &giant.coupling,
 				"absorption", "imaginary part W(r) [MeV] of an optical potential U=V-iW: ws:W0:R:a (Woods-Saxon), wsd:W0:R:a (surface, i.e. derivative), file:NAME (columns r W), or trhorho (from densities and nucleon-nucleon cross sections). Can be used more than once, terms are added", &absorption_terms,
 				"real", "real part of the optical potential, a positive number means attraction: ws:V0:R:a, wsd:V0:R:a, file:NAME (same as for --absorption), ratio:X (X times the imaginary part), or trhorho (real part of the t-rho-rho potential)", &real_terms,
 				"nuclear", "nuclear excitation by the optical potential. The surface of the excited nucleus is deformed according to the electric matrix elements (except E1)", &settings.nuclear,
@@ -644,6 +678,8 @@ int main(string[] args) {
 		settings.nucleus.matrix_elements = matrix_elements.map!parse_matrix_element.array;
 		settings.nucleus.deformation_lengths = deformation_lengths.map!parse_deformation_length.array;
 		if (levels.length || matrix_elements.length) settings.nucleus.check();
+		if (gdr) with(traj_pars) giant.add_to(settings.nucleus, settings.excited == 0 ? Ap : At, settings.excited == 0 ? Zp : Zt);
+		else if (!isNaN(giant.energy) || giant.strength != 1 || giant.coupling != 1) throw new Exception("--gdr-energy, --gdr-strength and --gdr-coupling need --gdr");
 		if (absorption_terms.length) {
 			settings.potential = new OpticalPotential;
 			foreach(term;absorption_terms) {

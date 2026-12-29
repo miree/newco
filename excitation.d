@@ -65,6 +65,10 @@ struct Nucleus
 	Level[]         levels;
 	MatrixElement[] matrix_elements;
 	DeformationLength[] deformation_lengths; // only needed for nuclear excitation, if they are different from the default
+	size_t          n_giant; // the last n_giant levels belong to the giant dipole resonance, see giant_dipole module
+
+	/// all levels without the giant dipole resonance
+	const(Level)[] low_levels() const { return levels[0..$-n_giant]; }
 
 	/+ Reduced deformation length [fm] for one of the matrix elements. By default, protons and neutrons move together: a charged 
 	 + sphere with radius R and deformation length delta has the multipole moment 3/(4*pi)*Z*R^(lambda-1)*delta.
@@ -109,7 +113,7 @@ struct Nucleus
 /// parameters of the numerical solution
 struct ExcitationSettings
 {
-	double accuracy;     // absolute accuracy of the amplitudes, default is 1e-12, or 1e-10 with nuclear excitation. Probabilities below accuracy^2 are only noise
+	double accuracy;     // absolute accuracy of the amplitudes, default is 1e-12, 1e-10 with nuclear excitation, or 1e-9 with the giant dipole resonance. Probabilities below accuracy^2 are only noise
 	double window   = 1;     // scale factor for the integration time
 }
 
@@ -245,6 +249,9 @@ class CoupledChannels
 		return (cast(CoupledChannels)params).ode(t,ys,dydts);
 	}
 
+	/// Nuclear excitation and the fast oscillations of the giant dipole resonance need more time
+	private double default_accuracy() const { return nucleus.n_giant ? 1e-9 : potential.empty ? 1e-12 : 1e-10; }
+
 	/// solve the coupled equations
 	ExcitationResult run(ExcitationSettings settings = ExcitationSettings()) {
 		import gsl_import;
@@ -269,7 +276,7 @@ class CoupledChannels
 		size_t N   = states.length;
 		size_t dim = 2*N*n_initial+1;
 		auto step    = gsl_odeiv2_step_alloc(gsl_odeiv2_step_rk8pd, dim);
-		auto control = gsl_odeiv2_control_y_new(isNaN(settings.accuracy) ? (potential.empty ? 1e-12 : 1e-10) : settings.accuracy, 0.0);
+		auto control = gsl_odeiv2_control_y_new(isNaN(settings.accuracy) ? default_accuracy : settings.accuracy, 0.0);
 		auto evolve  = gsl_odeiv2_evolve_alloc(dim);
 		scope(exit) {
 			gsl_odeiv2_evolve_free(evolve);
@@ -316,6 +323,12 @@ class CoupledChannels
  +/
 double winther_alder_probability(const Nucleus nucleus, int level, double beta, double b, double Z_source) {
 	return winther_alder_sum!(winther_alder.excitation_probability)(nucleus, level, beta, b, Z_source);
+}
+/// sum over the states of the giant dipole resonance
+double winther_alder_probability_giant(const Nucleus nucleus, double beta, double b, double Z_source) {
+	double sum = 0;
+	foreach(l;nucleus.low_levels.length..nucleus.levels.length) sum += winther_alder_probability(nucleus, cast(int)l, beta, b, Z_source);
+	return sum;
 }
 /// Analytic cross section [fm^2], integrated over all impact parameters larger than b
 double winther_alder_cross_section(const Nucleus nucleus, int level, double beta, double b, double Z_source) {
