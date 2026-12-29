@@ -387,7 +387,7 @@ nuclear reactions.*
 
 **Angle and distance belong together.** The scattering angle tells how close the collision was. In the example, 1° in the laboratory corresponds to b = 20 fm, and 0.5° to b = 40 fm. The angle for b = 12.9 fm, where 
 half of the nuclei get lost, is 1.6°. An experiment that accepts only small angles selects collisions that are safely free of nuclear reactions. Newco can restrict the cross section to a range of 
-angles, and it can take into account the limited angular resolution.
+angles, and it can take into account the limited angular resolution. Close to the angle where the nuclei begin to touch, this clear relation gets lost, see [below](#when-the-nuclei-touch).
 
 **Thick targets.** The beam loses energy on its way through the target, and the cross section changes with it. Newco averages over the depth in the 
 target. It also takes into account that many small deflections in the target blur the scattering angle.
@@ -402,30 +402,50 @@ This pulls on the surface and changes its shape. Newco includes this with the op
 signs and partly cancel each other. In the example they do this at b = 13 fm (left picture). Closer than that, the nuclear force wins, and a second maximum appears. At b > 17 fm the nuclear 
 force has no effect, because its range is so short. 
 
+**When does an angle belong to a distance?** So far, each impact parameter leads to one scattering angle. But the projectile is also a wave, with a very short wavelength of 0.04 fm in this example. 
+The waves from all impact parameters overlap at the detector. At a given angle most of them cancel each other. Only those from a zone around the classical impact parameter are in phase, and this zone has a certain width: 
+±1.5 fm at b = 13 fm, and ±4.5 fm at b = 40 fm. 
+
+*Where does this zone come from?* Compare two waves that pass at slightly different distances and go to the same detector. The path lengths are different, like in a grating. In addition, the closer wave passes through a 
+stronger electric field, which shifts its phase more. At one distance both effects cancel, and all neighbors arrive in phase. This is exactly the distance of the classical trajectory. Further away from it the phase changes faster and faster, and the waves cancel each 
+other. The zone in between is the same as a *Fresnel zone* in optics. It gets smaller for a shorter wavelength, and this is how classical mechanics emerges from waves, just like light rays in optics.
+
+The particle picture is a good approximation if two conditions are fulfilled:
+
+1. *Nothing changes suddenly inside of this zone.* This is the case at large distance, where excitation and deflection change slowly with b. It is not fulfilled where the absorption begins: the survival probability 
+increases from 10% to 90% between 12 and 14 fm.
+2. *Only one distance belongs to the angle.* The electric repulsion alone always deflects more if the nuclei come closer. But when they touch, the nuclear attraction pulls in the other direction. There is a largest angle of 1.4°, at b = 13.4 fm, and 
+closer collisions lead to *smaller* angles again. So an angle of 1.2° belongs to 17 fm and also to 12 fm.
+
+![Scattering angle and impact parameter](figures/angle_and_distance.png)
+
+*Relation between impact parameter and scattering angle. The black bars are the zones whose waves are in phase. In the light gray region the survival probability is between 10% and 90%.*
+
+At larger distances, and therefore at angles well below 1°, both conditions are fulfilled, and distance and angle correspond to each other. At low beam energy the zone is narrower: 
+±0.6 fm at b = 13 fm and 4 MeV/u. This is why classical trajectories work so well there.
+
+**What happens at the edge.** If the first condition isn't fulfilled, the wave is cut off, like light at the edge of a screen. There are bright and dark stripes next to the shadow (blue line in the middle picture below): a 
+maximum just before the cross section drops, and the drop begins at a slightly smaller angle than for particles. The excitation is still purely electromagnetic here, only the absorption is nuclear. If the second condition isn't fulfilled, waves 
+from two distances interfere like those from a double slit, and the stripes get much stronger (green line). Nuclear excitation makes the inner source even stronger (orange line).
+
 ![Nuclear excitation and interference](figures/nuclear_excitation.png)
 
 *Left: contribution of the impact parameters with and without nuclear excitation. The cross section changes only from 574 mb to 562 mb, because there is less 
-excitation at 14 fm but more at 12 fm. Middle: scattering angle of the excited projectiles. Right: the same, measured with a limited angular resolution.*
+excitation at 14 fm but more at 12 fm. Middle: scattering angle of the excited projectiles. The nuclear effects are switched on one after the other. Right: the same, measured with a limited angular resolution.*
 
-**Nuclei are waves.** So far, each impact parameter belongs to one scattering angle. But the projectile is also a wave, with a very short wavelength of 0.04 fm in this example. 
-The waves from all impact parameters overlap at the detector. In most cases only those from the neighborhood of the classical impact parameter are in phase, and the particle picture is a good one. 
-This is not true at the edge where absorption begins. It works like the edge of a screen for light: there are bright and dark stripes next to the shadow. This is the 
-diffraction pattern in the middle picture, with a maximum just before the cross section drops. The shadow itself begins at a slightly smaller angle than for particles.
-With nuclear excitation there are two places where the excitation happens, one at 12 fm and one further outside. Their waves interfere like those from a double slit, and the stripes 
-get much stronger. 
+**Stripes appear only as a function of the angle.** The contribution of each impact parameter (left picture, and the figure at the beginning of this section) is the intensity *before* the waves overlap. It changes smoothly at the edge. With light it is the same: 
+directly behind a screen the brightness goes smoothly from dark to bright, the stripes are visible only at a distance. The interference moves intensity from some angles to others, but the total cross section 
+is the same. (The dip at 13 fm in the left picture has a different reason: electromagnetic and nuclear excitation cancel each other at the *same* impact parameter.)
 
-**Why are there stripes even at small angles?** For particles, a small angle means a large distance, where the nuclear force has no effect. For waves this is not strictly true:
+**Why are there stripes even at small angles?** Even there, a very weak wave arrives from the contact zone, where the attraction is strong enough to bend it back. Interference makes it visible: at 0.5° the intensity of the nuclear 
+excitation alone is only 0.6% of the electromagnetic one. But amplitudes are added, not intensities. The amplitude is $\sqrt{0.006}\approx 0.08$ of the electromagnetic one, and the intensity changes by twice that, ±16%. 
+The distance of the stripes tells where the waves come from. The main part at 0.5° comes from b = 40 fm, the other one from about 12 fm. A double slit with a distance of 28 fm has stripes every 0.06°. This is what the picture shows.
 
-* *The attraction bends the waves back.* At b = 12 fm, the electric repulsion alone gives a scattering angle of 1.7°. The nuclear attraction pulls in the other direction, so a part of the wave from the contact zone goes to smaller angles. 
-Diffraction at this narrow zone adds to that, but it is much weaker at small angles.
-* *Interference makes a small contribution visible.* At 0.5° the intensity of the nuclear part alone is only 0.6% of the electromagnetic part. But amplitudes are added, not intensities. The amplitude is 
-$\sqrt{0.006}\approx 0.08$ of the electromagnetic one, and the intensity changes by twice that, ±16%.
-* *The distance of the stripes tells where the waves come from.* The electromagnetic part at 0.5° comes from b = 40 fm, the nuclear part from 12 fm. A double slit with a distance of 28 fm has stripes every 0.06°. This is what the picture shows.
+**What this means for an experiment.** On average the stripes cancel. At 0.5° the mean cross section changes only by 0.5%, and an angular resolution of 0.25° is already enough to wash out the pattern (right picture). So 
+a measurement at small angles is still a safe way to get the electromagnetic excitation alone, and the simple relation between angle and distance can be used to calculate it. Only if the range of angles ends close to the edge, and 
+the angular resolution is very good, the particle picture isn't good enough. If all angles up to 1.4° are accepted in the example, waves give 3% more than particles with absorption alone, and 11% more with the attraction.
 
-On average the stripes cancel: at 0.5° the mean cross section changes only by 0.5%. The pattern can only be seen with a very good angular resolution. Already 0.25° is enough to wash it out (right picture). That's why
-a measurement at small angles is still a safe way to get the electromagnetic excitation alone. The total cross section doesn't depend on the interference.
-
-**What is uncertain.** The depth of the real part of the nuclear potential is not well known, and the stripes at small angles are very sensitive to it: at 0.5° they are ±15% in the picture, ±3% with half of the depth, and less than 1% without 
+**What is uncertain.** The real part of the nuclear potential, i.e. the attraction, is not well known, and the stripes at small angles are very sensitive to it: at 0.5° they are ±15% in the picture, ±3% with half of the depth, and less than 1% without 
 the real part. In addition, they come from a zone where the nuclei already overlap, and where the calculation of the nuclear excitation is only a rough approximation. The position of the stripes is more reliable than their strength.
 Without any real part, the cross section of the example would be 7% *larger* than without nuclear excitation, instead of 2% smaller.
 
@@ -463,7 +483,17 @@ $\hbar k$ is the momentum in the center of mass system, and $J_\mu$ is a Bessel 
 $$ \chi(b) = 2\eta\ln(kb) - \frac{1}{\hbar}\int U(r(t))\ dt , \qquad \eta = \frac{Z_1Z_2e^2}{\hbar v} $$
 
 The imaginary part of $U$ gives the absorption $|e^{i\chi}|^2 = T(b)$. The classical angle is where the phase of $J_\mu(qb)\ e^{i\chi(b)}$ doesn't change with $b$: $q = d\chi/db$, which is $2\eta/b$ outside of the nuclear potential. 
-This is Rutherford scattering at small angles. Newco adds a small correction to the Coulomb phase, such that $\hbar\ d\chi/db$ is exactly the momentum transfer of the simulated trajectory. All of this is only 
+This is Rutherford scattering at small angles. Adding up the waves of all impact parameters like this is called *eikonal approximation*. 
+Evaluating the integral only in the neighborhood of the classical impact parameter $b_0$ is called *stationary phase approximation* and leads back to the classical cross section. Newco calculates the complete integral, but the approximation explains the result. For a pure Coulomb phase 
+
+$$ \chi(b)-qb = \mathrm{const} - \frac{1}{2}\ \frac{2\eta}{b_0^2}\ (b-b_0)^2 + \dots $$
+
+The black bars in the figure show where this phase has changed by 1/2 (about 30°). With the wavelength $\lambda = 2\pi/k$ and $q\approx k\theta = 2\eta/b_0$ this is a distance of
+
+$$ \Delta b = \frac{b_0}{\sqrt{2\eta}} = \sqrt{\frac{\lambda\ b_0}{2\pi\ \theta}} $$
+
+so classical trajectories need a large $\eta$. This is the usual condition for the semiclassical method. It is $\eta = 40$ in the example, and 225 at 4 MeV/u. But even if it is fulfilled, $a(b)$ and the absorption must not change much inside of this zone, and 
+$d\chi/db = q$ must have only one solution. The largest angle in the figure, where two solutions merge, is called *Coulomb rainbow*. Newco adds a small correction to the Coulomb phase, such that $\hbar\ d\chi/db$ is exactly the momentum transfer of the simulated trajectory. All of this is only 
 valid for small angles.
 
 
@@ -547,7 +577,7 @@ Many more tests are built in (`make test`).
 
 **What is not included**
 
-* *Nuclear force on the trajectory.* The attraction doesn't change the trajectory. It is only included in the phase of the waves.
+* *Nuclear force on the trajectory.* The attraction doesn't change the trajectory. It is only included in the phase of the waves (`--distribution`), but not in the angles used for `--theta`.
 * *Large deformation.* Nuclear excitation is calculated in first order of the deformation length. This is a rough approximation if it is larger than the thickness of the surface.
 * *Energy loss due to the excitation, and due to radiation.* The trajectory doesn't know about the excitation.
 * *Size of the partner.* It is treated as a point charge. This is correct as long as the nuclei don't overlap.

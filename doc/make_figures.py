@@ -308,26 +308,46 @@ def cross_section():
 
 def nuclear_excitation():
     b1, b2, steps = 6, 200, 150
-    runs = [["--mode", "relativistic"], ["--mode", "relativistic", "--nuclear", "--real", "trhorho"]]
+    runs = [[], ["--real", "trhorho", "--nuclear"], ["--real", "trhorho"]]
     with tempfile.TemporaryDirectory() as d:
         def run(i):
             out  = os.path.join(d, str(i))
-            text = newco("-E", E0, "-b", b1, "--bmax", b2, "--steps", steps, "--absorption", "trhorho", *level(), *runs[i],
+            text = newco("-E", E0, "-b", b1, "--bmax", b2, "--steps", steps, "--mode", "relativistic", "--absorption", "trhorho", *level(), *runs[i],
                          "--distribution", out, "--distribution-range", "0.2:2.1:400", "--theta-resolution", 0.25)
             return np.array([line.split() for line in text.splitlines() if line[0] != "#"], float), np.loadtxt(out)
-        (t1, d1), (t2, d2) = parallel(run, range(2))
+        (t1, d1), (t2, d2), (_, d3) = parallel(run, range(3))
     fig, axes = plt.subplots(1, 3, figsize=(13, 3.6))
     ax = axes[0]
     for t, color, label in ((t1, BLUE, "electromagnetic only"), (t2, ORANGE, "with nuclear excitation")): ax.plot(t[:, 2], 2*np.pi*t[:, 2]*t[:, 8]*10, color=color, label=label)
     ax.set_xlim(9, 30); ax.set_ylim(0); ax.set_xlabel("impact parameter [fm]"); ax.set_ylabel("dσ/db [mb/fm]"); ax.set_title("Contribution of the impact parameters"); ax.legend()
     for ax, column, title in ((axes[1], 6, "Perfect angular resolution"), (axes[2], 8, "Angular resolution of 0.25°")):
         s = np.sin(np.radians(d1[:, 0]))*2*np.pi*np.pi/180/1000
-        ax.plot(d1[:, 0], d1[:, column-1]*s, color=SOFT, ls="--", lw=1.5, label="particles (electromagnetic only)")
-        ax.plot(d1[:, 0], d1[:, column]*s, color=BLUE, label="waves (electromagnetic only)")
-        ax.plot(d2[:, 0], d2[:, column]*s, color=ORANGE, label="waves, with nuclear excitation")
-        ax.set_ylim(0, 0.95); ax.set_xlim(0.2, 2.1); ax.set_xlabel("scattering angle in the laboratory [degree]"); ax.set_ylabel("dσ/dθ [b/degree]"); ax.set_title(title)
+        ax.plot(d1[:, 0], d1[:, column-1]*s, color=SOFT, ls="--", lw=1.5, label="particles, with absorption")
+        ax.plot(d1[:, 0], d1[:, column]*s, color=BLUE, label="waves, with absorption")
+        ax.plot(d3[:, 0], d3[:, column]*s, color=AQUA, lw=1.5, label="+ nuclear attraction")
+        ax.plot(d2[:, 0], d2[:, column]*s, color=ORANGE, label="+ nuclear excitation")
+        ax.set_ylim(0, 1.05); ax.set_xlim(0.2, 2.1); ax.set_xlabel("scattering angle in the laboratory [degree]"); ax.set_ylabel("dσ/dθ [b/degree]"); ax.set_title(title)
     axes[2].legend(loc="upper right", fontsize=8.5)
     fig.tight_layout(); save(fig, "nuclear_excitation.png")
+
+def angle_and_distance():
+    d = np.array([l.split() for l in newco("-E", E0, "-b", 10, "--bmax", 60, "--steps", 400, "--mode", "relativistic", "--absorption", "trhorho").splitlines() if l[0] != "#"], float)
+    b, cm, lab, T = d[:, 2], d[:, 4], np.degrees(d[:, 5]), d[:, 7]
+    bc = gamma(E0)*Ap*beta(E0)/(gamma(E0)*Ap+At); k = At*u*bc/math.sqrt(1-bc**2)/hc; eta = Zp*Zt*ahc/(hc*beta(E0))
+    ratio = 1.21                                         # real part of the potential divided by the imaginary part, nn_real_ratio(156) in folding.d
+    attraction = np.gradient(-ratio*np.log(T)/2, b)      # change of the momentum transfer, momentum/hbar
+    with_attraction = lab*(1+attraction/(2*k*np.sin(cm/2)))
+    fig, ax = plt.subplots(figsize=(6.8, 3.9)); ok = T > 1e-3
+    ax.axvspan(9, np.interp(0.1, T, b), color="#e3e3e3", lw=0); ax.axvspan(np.interp(0.1, T, b), np.interp(0.9, T, b), color="#f2f2f2", lw=0)
+    ax.text(9.15, 0.1, "absorbed", color=SOFT)
+    ax.plot(b, lab, color=BLUE, label="electric repulsion only"); ax.plot(b[ok], with_attraction[ok], color=ORANGE, label="with nuclear attraction")
+    for x in (13, 20, 30):
+        y, w = np.interp(x, b, lab), x/math.sqrt(2*eta)
+        ax.errorbar(x, y, xerr=w, fmt="o", color=INK, ms=4, lw=1.3, capsize=3, zorder=5)
+    ax.text(22.8, 1.0, "zone that contributes to this angle", va="center")
+    ax.set_xlim(9, 36); ax.set_ylim(0, 2.1); ax.set_xlabel("impact parameter b [fm]"); ax.set_ylabel("scattering angle in the laboratory [degree]"); ax.legend()
+    save(fig, "angle_and_distance.png")
+    i = np.argmax(np.where(ok, with_attraction, 0)); print("eta = %.1f, largest angle %.2f deg at b = %.1f fm"%(eta, with_attraction[i], b[i]))
 
 def gamma_rays():
     with tempfile.TemporaryDirectory() as d:
@@ -350,4 +370,4 @@ def gamma_rays():
 
 if __name__ == "__main__":
     os.makedirs(os.path.join(HERE, "figures"), exist_ok=True)
-    for f in (overview, retardation, scattering_angle, field, multipoles, sphere_points, magnetic, time_evolution, substates, cross_section, nuclear_excitation, gamma_rays): f()
+    for f in (overview, retardation, scattering_angle, field, multipoles, sphere_points, magnetic, time_evolution, substates, cross_section, angle_and_distance, nuclear_excitation, gamma_rays): f()
