@@ -1,3 +1,19 @@
+# newco - simulation of nuclear collisions and Coulomb excitation
+# Copyright (C) 2024-2026 Michael Reese
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
 CFLAGS = `pkg-config gsl --cflags`
 LDFLAGS = `pkg-config gsl --libs`
 SOURCES = newco.d kinematics.d trajectory.d dynamics.d multipole.d winther_alder.d excitation.d giant_dipole.d absorption.d folding.d eikonal.d angular_cut.d decay.d stopping.d

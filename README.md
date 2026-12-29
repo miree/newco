@@ -171,3 +171,11 @@ nuclear excitation of a rotor with degenerate levels (exact, all orders), and an
 with a first order calculation on the exact relativistic orbit around an infinitely heavy target.
 
 `examples/validate_nuclear_excitation.py` compares nuclear excitation and the differential cross section with an independent calculation. They agree within 0.1%.
+
+# License
+Copyright (C) 2024-2026 Michael Reese
+
+Newco is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, 
+either version 3 of the License, or (at your option) any later version. It comes without any warranty. See the file [LICENSE](LICENSE).
+
+`gdc_importc.h` is part of the D runtime library (Copyright D Language Foundation) and has the Boost Software License 1.0, see [LICENSE_BOOST](LICENSE_BOOST).

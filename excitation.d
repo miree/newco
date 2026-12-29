@@ -1,3 +1,21 @@
+/*
+ * newco - simulation of nuclear collisions and Coulomb excitation
+ * Copyright (C) 2024-2026 Michael Reese
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
 /+ Coulomb and nuclear excitation: coupled equations for the amplitudes of all nuclear states
  +
  +    i*hbar * da_r/dtau = sum_s <r|V(tau)|s> exp(i*(E_r-E_s)*tau/hbar) a_s
