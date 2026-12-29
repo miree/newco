@@ -198,7 +198,7 @@ So the magnetic field acts on the nucleus as well:
 * **Magnetic quadrupole (M2) and higher.** This is the effect of a magnetic field that is different on both sides of the nucleus.
 
 The recipe is the same as before: **use the same small sphere, and look at the outward component of the magnetic field** instead of the electric field. Nothing 
-else changes. This is why newco can treat both on the same footing. 
+else changes. This is why newco can treat both on the same footing. The more complicated part of magnetism, with its vector products, is hidden in the nucleus: how its currents react to the field is described by one measured or calculated number, the matrix element.
 
 The energy dependence is different, however, as shown on the right hand side. For slow beams there is almost no magnetic field and M1 excitation is negligible. For
 faster beams, the field grows with v while the duration decreases with 1/v. So the total magnetic kick becomes constant. The electric field doesn't grow like this and its effect decreases. 
@@ -238,6 +238,18 @@ $$ \phi(\vec r) = -\int_0^1 \vec r\cdot\vec E(s\vec r)\ ds $$
 
 A field that increases like $r^{\lambda-1}$ gives the factor $1/\lambda$ and the formula above. Since it contains only fields, the result doesn't depend on any gauge. With the 
 usual potential of section 2 (Lorenz gauge) one would have to include $\vec A$, which nuco did not do.
+
+*Where are the vector products of the magnetic interaction?* One could expect them in $S_{M\lambda\mu}$, because the magnetic energy is $-\frac{1}{c}\int\vec j\cdot\vec A\ d^3r$, and textbooks usually expand $\vec A$ in vector spherical harmonics. 
+They are still there, but only on the side of the nucleus. The sources of the external field are far away. As long as the field changes slowly across the nucleus, both fields can then be written with a potential:
+
+$$ \vec E = -\nabla\phi - \frac{\partial\vec A}{\partial(ct)} , \quad \phi = \sum_{\lambda\mu} S_{E\lambda\mu}\ r^\lambda Y_{\lambda\mu} , \qquad\qquad \vec B = -\nabla\chi , \quad \chi = \sum_{\lambda\mu} S_{M\lambda\mu}\ r^\lambda Y_{\lambda\mu} $$
+
+The induced part of $\vec E$ has no outward component, because $\hat r\cdot\vec A = 0$. So the outward component of both fields is $-\lambda r^{\lambda-1}S Y$ for each multipole, and the same integral gives $S$. The difference is in how the nucleus reacts. Charges feel $\phi$ directly. For the currents one needs the vector potential, 
+which is for each multipole
+
+$$ \vec A = -\frac{\vec r\times\vec B}{\lambda+1} = \frac{i}{\lambda+1}\ \vec L\ \chi $$
+
+Here is the vector product, and inserting it into the magnetic energy gives exactly the magnetic multipole moment from above. This integral never has to be calculated, because in practice it is part of the reduced matrix element.
 
 *Numbers.* The integral is replaced by a sum over points on the sphere. For E2, 32 points are enough to separate it exactly from the next multipoles. The radius of the sphere is 0.3% of the 
 distance scale of the field. It has nothing to do with the size of the nucleus, which is part of $M$. Magnetic matrix elements are given in units of $\mu_N\mathrm{fm}^{\lambda-1}$, with $\mu_N = 0.105$ e fm. 
