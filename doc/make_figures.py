@@ -161,6 +161,32 @@ def multipoles():
     fig.text(0.5, 0.07, "arrows: force on positive charge      color on the sphere: radial field component, red = outwards, blue = inwards      the collision partner is far below", ha="center", color=SOFT, fontsize=9)
     save(fig, "multipoles.png")
 
+def sphere_points():
+    """the points of the numerical integration for E2, see multipole.d"""
+    lmax = 2; x, w = np.polynomial.legendre.leggauss(lmax+2); n = 2*lmax+4
+    az, el = math.radians(38), math.radians(22) # view direction: beam points to the right and towards the viewer
+    eye   = np.array([math.sin(az)*math.cos(el), -math.cos(az)*math.cos(el), math.sin(el)]); right = np.array([math.cos(az), math.sin(az), 0]); up = np.cross(right, eye)
+    flat  = lambda p: (right@p, up@p)
+    point = lambda ct, phi: np.array([ct, math.sqrt(1-ct*ct)*math.cos(phi), math.sqrt(1-ct*ct)*math.sin(phi)]) # first axis: beam
+    fig, ax = plt.subplots(figsize=(6.6, 4.6)); bare(ax); ax.set_xlim(-1.75, 1.9); ax.set_ylim(-1.2, 1.3)
+    ax.add_patch(Circle((0, 0), 1, facecolor="#f6f6f6", ec=SOFT, lw=1.2, zorder=0))
+    axis = lambda t: flat(np.array([t, 0, 0]))
+    ax.plot(*zip(axis(-2), axis(-1)), color=SOFT, lw=1.2, zorder=-1); ax.plot(*zip(axis(-1), axis(1)), color=SOFT, lw=1, ls=":", zorder=1)
+    arrow(ax, axis(1), axis(2), SOFT, 1.2, zorder=5); ax.text(axis(2)[0]+0.05, axis(2)[1], "beam", va="center", color=SOFT)
+    for ct, weight in zip(x, w):
+        color = BLUE if abs(ct) < 0.5 else ORANGE
+        ring = [point(ct, t) for t in np.linspace(0, 2*np.pi, 361)]
+        for side in (True, False):
+            xy = np.array([flat(q) if (eye@q >= 0) == side else (np.nan, np.nan) for q in ring]); ax.plot(xy[:, 0], xy[:, 1], color=color, lw=1.4, ls="-" if side else ":", alpha=1 if side else 0.7)
+        for j in range(n):
+            q = point(ct, 2*np.pi*(j+0.5)/n); visible = eye@q >= 0
+            ax.scatter(*flat(q), s=130*weight, color=color if visible else "white", edgecolor=color, lw=1.3, zorder=4 if visible else 3)
+        key = (lambda a: a[1]) if abs(ct) < 0.5 else (lambda a: a[0]*np.sign(ct)) # label at the top or at the side
+        top = max((flat(q) for q in ring), key=key); norm = math.hypot(*top)
+        ax.text(top[0]+0.15*top[0]/norm, top[1]+0.13*top[1]/norm, f"{math.degrees(math.acos(ct)):.0f}°", ha="center", va="center")
+    save(fig, "sphere_points.png")
+    print("rings", np.degrees(np.arccos(x)).round(1), "weights", w.round(4))
+
 def magnetic():
     fig, axes = plt.subplots(1, 2, figsize=(10.5, 3.9), gridspec_kw={"width_ratios": [1, 1.35]})
     ax = axes[0]; bare(ax); ax.set_xlim(-1.7, 1.7); ax.set_ylim(-1.6, 1.5); ax.set_title("Seen from the nucleus, the partner is a current", loc="center")
@@ -301,4 +327,4 @@ def gamma_rays():
 
 if __name__ == "__main__":
     os.makedirs(os.path.join(HERE, "figures"), exist_ok=True)
-    for f in (overview, retardation, scattering_angle, field, multipoles, magnetic, time_evolution, substates, cross_section, gamma_rays): f()
+    for f in (overview, retardation, scattering_angle, field, multipoles, sphere_points, magnetic, time_evolution, substates, cross_section, gamma_rays): f()

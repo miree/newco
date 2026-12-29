@@ -198,7 +198,7 @@ So the magnetic field acts on the nucleus as well:
 * **Magnetic quadrupole (M2) and higher.** This is the effect of a magnetic field that is different on both sides of the nucleus.
 
 The recipe is the same as before: **use the same small sphere, and look at the outward component of the magnetic field** instead of the electric field. Nothing 
-else changes. This is why newco can treat both on the same footing. The more complicated part of magnetism, with its vector products, is hidden in the nucleus: how its currents react to the field is described by one measured or calculated number, the matrix element.
+else changes. This is why newco can treat both on the same footing. How the currents in the nucleus react to the field is described by one measured or calculated number, the matrix element.
 
 The energy dependence is different, however, as shown on the right hand side. For slow beams there is almost no magnetic field and M1 excitation is negligible. For
 faster beams, the field grows with v while the duration decreases with 1/v. So the total magnetic kick becomes constant. The electric field doesn't grow like this and its effect decreases. 
@@ -207,13 +207,12 @@ a small effect in most cases, but it can matter if there is no strong E2 transit
 
 ### Why the potential is not enough
 
-It is common to use the electric potential on the sphere instead of the outward electric field. This was also done in *nuco*, the predecessor of newco. For slow 
+One could think that it is simpler to use the electric potential on the sphere instead of the outward electric field. For slow 
 collisions both is the same. For fast ones it is not, because a changing magnetic field creates an electric field as well (induction), and the 
 electric potential doesn't know about it. The fields themselves always give the complete answer.
 
-This has visible consequences. The probability to excite the M = ±1 substates of the 2<sup>+</sup> state (they are explained in the next section) in nuco (simulation in the laboratory system) is only 0.62 times the analytic result at 1 GeV/u, and 0.21 times at 3 GeV/u. Two effects 
-together explain this: the missing induction, and the use of points on the sphere that belong to the same time in the laboratory, but not in the rest frame of the nucleus. 
-Both together give factors of 0.61 and 0.20. The total probability is hardly affected, because these substates are rarely populated.
+The difference is not small. For a straight line at 1 GeV/u, the usual electric potential of a moving charge gives probabilities that are too large by a factor of 2.6 for the M = ±1 substates of the 2<sup>+</sup> state, and by a factor of 10 for M = 0 (the substates are explained in the next section). 
+In the sum of all substates this is hardly visible, because these are rarely populated. So the error is easily overlooked.
 
 #### In formulas
 
@@ -236,23 +235,65 @@ can choose potentials with $\hat r\cdot\vec A = 0$ (Poincaré gauge). Then the o
 
 $$ \phi(\vec r) = -\int_0^1 \vec r\cdot\vec E(s\vec r)\ ds $$
 
-A field that increases like $r^{\lambda-1}$ gives the factor $1/\lambda$ and the formula above. Since it contains only fields, the result doesn't depend on any gauge. With the 
-usual potential of section 2 (Lorenz gauge) one would have to include $\vec A$, which nuco did not do.
+A field that increases like $r^{\lambda-1}$ gives the factor $1/\lambda$ and the formula above. Since it contains only fields, the result doesn't depend on any gauge. The 
+most common choice (Lorenz gauge, the potentials of Liénard and Wiechert) does not have this property. There, $\vec A$ contributes to the outward electric field and must not be forgotten.
 
-*Where are the vector products of the magnetic interaction?* One could expect them in $S_{M\lambda\mu}$, because the magnetic energy is $-\frac{1}{c}\int\vec j\cdot\vec A\ d^3r$, and textbooks usually expand $\vec A$ in vector spherical harmonics. 
-They are still there, but only on the side of the nucleus. The sources of the external field are far away. As long as the field changes slowly across the nucleus, both fields can then be written with a potential:
+*Why does this look different in textbooks?* The book of Alder and Winther [1], for example, gives for slow collisions
+
+$$ S_{E\lambda\mu}(t) = \frac{Y_{\lambda\mu}(\theta,\varphi)}{r^{\lambda+1}} , \qquad S_{M\lambda\mu}(t) = \frac{i}{\lambda r^{\lambda+1}}\ \frac{\dot{\vec r}\cdot\vec L}{c}\ Y_{\lambda\mu}(\theta,\varphi) $$
+
+Here $r, \theta, \varphi$ is not a point on the small sphere, but the position of the *collision partner* at the time $t$. These two formulas look very different, and the magnetic one is complicated: it contains the velocity $\dot{\vec r}$ of the partner and, 
+in $\vec L$, a vector product. But they are the same as the two formulas above. The difference is that the fields have already been inserted. For a slow point charge $Ze$ at the position $\vec r_p$ with velocity $\vec v$ these are
+
+$$ \vec E(\vec r) = Ze\frac{\vec r-\vec r_p}{|\vec r-\vec r_p|^3} , \qquad \vec B = \frac{\vec v}{c}\times\vec E $$
+
+If they are used in the integrals over the sphere, one gets exactly the formulas of the book, apart from conventions: the book has the factor $4\pi Z/(2\lambda+1)$ outside of $S$, and uses $Y$ instead of $Y^{\ast}$ with a corresponding sign in the sum over $\mu$. 
+So the vector product is nothing special about magnetic excitation. It is the one that is needed to calculate the magnetic field of a moving charge.
+
+This is why things are simpler if the fields are known. The question "what does the partner produce?" is separated from the question "what does the nucleus feel?". The first one is answered by the trajectories and the fields of sections 2 and 3, once for all multipoles. For the 
+second one it doesn't matter anymore where the fields come from, and electric and magnetic fields are treated in the same way. There is also a more important advantage: the formulas of the book are valid only for slow collisions, because of the simple fields that they contain. The 
+integrals over the sphere are also valid with retardation and at any velocity.
+
+*What about the nucleus?* There is a second vector product, in the magnetic multipole moment $M_{M\lambda\mu}$. It appears because a current feels a magnetic field differently than a charge feels an electric field. The sources of the external field are far away. As long as the field changes slowly across the nucleus, both fields can be written with a potential:
 
 $$ \vec E = -\nabla\phi - \frac{\partial\vec A}{\partial(ct)} , \quad \phi = \sum_{\lambda\mu} S_{E\lambda\mu}\ r^\lambda Y_{\lambda\mu} , \qquad\qquad \vec B = -\nabla\chi , \quad \chi = \sum_{\lambda\mu} S_{M\lambda\mu}\ r^\lambda Y_{\lambda\mu} $$
 
-The induced part of $\vec E$ has no outward component, because $\hat r\cdot\vec A = 0$. So the outward component of both fields is $-\lambda r^{\lambda-1}S Y$ for each multipole, and the same integral gives $S$. The difference is in how the nucleus reacts. Charges feel $\phi$ directly. For the currents one needs the vector potential, 
-which is for each multipole
+The induced part of $\vec E$ has no outward component, because $\hat r\cdot\vec A = 0$. So the outward component of both fields is $-\lambda r^{\lambda-1}S Y$ for each multipole, and the same integral gives $S$. Charges feel $\phi$ directly. The energy of the currents is $-\frac{1}{c}\int\vec j\cdot\vec A\ d^3r$, with 
+the vector potential
 
 $$ \vec A = -\frac{\vec r\times\vec B}{\lambda+1} = \frac{i}{\lambda+1}\ \vec L\ \chi $$
 
-Here is the vector product, and inserting it into the magnetic energy gives exactly the magnetic multipole moment from above. This integral never has to be calculated, because in practice it is part of the reduced matrix element.
+for each multipole. Inserting this gives exactly the magnetic multipole moment from above. This integral never has to be calculated, because in practice it is part of the reduced matrix element.
 
-*Numbers.* The integral is replaced by a sum over points on the sphere. For E2, 32 points are enough to separate it exactly from the next multipoles. The radius of the sphere is 0.3% of the 
-distance scale of the field. It has nothing to do with the size of the nucleus, which is part of $M$. Magnetic matrix elements are given in units of $\mu_N\mathrm{fm}^{\lambda-1}$, with $\mu_N = 0.105$ e fm. 
+*The points on the sphere.* On a computer, the integral becomes a sum over a few points. They are placed on rings around the beam axis, like circles of latitude on a globe:
+
+![Points on the sphere](figures/sphere_points.png)
+
+*The 32 points for E2. The numbers are the angles of the rings relative to the beam. The area of the points is proportional to their weight. Open points are on the back side.*
+
+* There are $N_\theta = \lambda_\mathrm{max}+2$ rings, where $\lambda_\mathrm{max}$ is the highest multipolarity in the calculation. Their positions $x_i = \cos\theta_i$ and weights $w_i$ are those of the Gauss-Legendre integration: $x_i$ are the zeros of the Legendre polynomial $P_{N_\theta}$, and
+
+$$ w_i = \frac{2}{(1-x_i^2)\left(P'_{N_\theta}(x_i)\right)^2} $$
+
+* On each ring there are $N_\varphi = 2\lambda_\mathrm{max}+4$ points with equal distances and equal weights, at $\varphi_j = 2\pi(j+\frac{1}{2})/N_\varphi$ with $j = 0,1,\ldots,N_\varphi-1$.
+
+The integral over any function $f$ on the sphere is then
+
+$$ \oint f\ d\Omega \approx \sum_{i=1}^{N_\theta}\sum_{j=0}^{N_\varphi-1} w_i\frac{2\pi}{N_\varphi}\ f(\theta_i,\varphi_j) $$
+
+For E2 or M2 this means 4 rings with 8 points each:
+
+| Ring | $\theta_i$ | $\cos\theta_i$ | $w_i$ |
+|---|---|---|---|
+| 1 | 30.6° | 0.8611 | 0.3479 |
+| 2 | 70.1° | 0.3400 | 0.6521 |
+| 3 | 109.9° | -0.3400 | 0.6521 |
+| 4 | 149.4° | -0.8611 | 0.3479 |
+
+With so few points one would expect a rough approximation. But the sum is exact for all spherical harmonics up to the degree $2\lambda_\mathrm{max}+3$, which is 7 for E2. Since $f$ is the product of $Y_{2\mu}^{\ast}$ and the field, all multipoles of the field up to $\lambda=5$ are 
+separated exactly. The first one that can disturb the result is $\lambda=6$. Its field is smaller by the fourth power of the radius of the sphere. Newco uses a radius of 0.3% of the distance scale of the field, so this error is of the order of 10<sup>-10</sup>.
+
+*Units.* The radius of the small sphere has nothing to do with the size of the nucleus, which is part of $M$. Magnetic matrix elements are given in units of $\mu_N\mathrm{fm}^{\lambda-1}$, with $\mu_N = 0.105$ e fm. 
 This small number is one reason why magnetic excitation is weak.
 
 
