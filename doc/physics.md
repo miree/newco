@@ -1,0 +1,451 @@
+# The physics of newco: Coulomb excitation from the ground up
+
+Two nuclei fly past each other without touching. Still, one of them can be excited afterwards, because it was
+shaken by the electromagnetic field of the other one. This is Coulomb excitation. The interaction is known exactly, so 
+the measured excitation probability tells us something about the nucleus and not about the force. This text explains how 
+newco calculates it, from the motion of the nuclei to the direction of the gamma rays.
+
+**How to read this text.** Each section starts with the ideas, in words and pictures. The maths follows in a part
+called *In formulas*. You can skip all of these parts and still follow the story.
+
+One example is used everywhere: a <sup>80</sup>Kr beam on a <sup>197</sup>Au target, in most cases at 156 MeV/u, which 
+is 52% of the speed of light. The 2<sup>+</sup> state of <sup>80</sup>Kr at 0.617 MeV is excited (reduced E2 matrix 
+element 61.8 e fm²). 
+
+1. [The story in four pictures](#1-the-story-in-four-pictures)
+2. [How the nuclei move](#2-how-the-nuclei-move)
+3. [What the nucleus feels](#3-what-the-nucleus-feels)
+4. [Electric and magnetic multipoles](#4-electric-and-magnetic-multipoles)
+5. [How the nucleus gets excited](#5-how-the-nucleus-gets-excited)
+6. [From probabilities to cross sections](#6-from-probabilities-to-cross-sections)
+7. [Angular distribution of the gamma rays](#7-angular-distribution-of-the-gamma-rays)
+8. [How far can the results be trusted?](#8-how-far-can-the-results-be-trusted)
+9. [References](#9-references)
+
+
+## 1. The story in four pictures
+
+![Four steps from the collision to the gamma ray](figures/overview.png)
+
+1. **The nuclei fly past each other.** Both are positively charged, so they repel each other and are deflected a bit. 
+   The distance by which they would miss each other without this repulsion is called *impact parameter* b.
+2. **The field deforms the nucleus.** The side of the nucleus that is closer to the partner is pushed more than the other 
+   side. This difference squeezes the nucleus. It is over after about 10<sup>-22</sup> s.
+3. **The nucleus remains excited and aligned.** The squeeze has a direction. The nucleus remembers it: its spin prefers certain
+   orientations relative to the beam.
+4. **A gamma ray is emitted.** This happens some 10<sup>-11</sup> s later, when the partner is long gone. Because of the alignment, 
+   the gamma rays are not distributed equally over all directions.
+
+Motion and field are treated classically, the nucleus and its states with quantum mechanics. This mixture is called *semiclassical*. 
+It works if the wavelength of the relative motion is tiny compared to the distance of the nuclei, 
+and if the excitation energy is small compared to the beam energy. For heavy ions both is true.
+
+#### In formulas
+
+The Sommerfeld parameter compares the size of the trajectory with the wavelength. Classical trajectories are 
+justified if it is much larger than one:
+
+$$ \eta = \frac{Z_p Z_t e^2}{\hbar v} \gg 1 $$
+
+In the example it is 40 at 156 MeV/u, and 200 at 5 MeV/u. In this text (and in newco) $e^2 = \alpha\hbar c = 1.44$ MeV fm, lengths 
+are in fm, times in zs (10<sup>-21</sup> s), energies in MeV, and electric and magnetic fields have the same unit (Gauss system).
+
+
+## 2. How the nuclei move
+
+There are two well known approximations:
+
+* **Slow beams: Rutherford scattering.** At a few MeV/u, Newton's mechanics with the Coulomb force is enough. The trajectory is a 
+  hyperbola.
+* **Fast beams: a straight line.** At many hundred MeV/u there is no time for a deflection. One simply assumes that the 
+  projectile moves on a straight line and the target stays where it is. 
+
+Many experiments are in between, where neither is really good. Newco can use both approximations, but it can also do it without
+any of them: it moves both nuclei step by step, each in the field of the other one, following the rules of special relativity.
+
+![Scattering angle in the approximations compared to newco](figures/scattering_angle.png)
+
+*Error of the scattering angle if one of the two approximations is used. The classical result is 5% wrong at 50 MeV/u and 14% at 170 MeV/u. 
+The straight line is 7% wrong at 50 MeV/u and 2% at 170 MeV/u.*
+
+**The field is late.** Nothing travels faster than light, not even the news about where a charge is. At any moment, a nucleus feels 
+the field that its partner has sent out some time ago, from the position where it was at that time. This is the *retarded* position. 
+
+![Retarded position of the target](figures/retardation.png)
+
+*The collision in the center of mass system at 156 MeV/u and b = 15 fm, drawn to scale. The information about the target that 
+arrives at the projectile now was sent from the open circle. In the meantime the target has moved on.*
+
+One could think that the force then points away from the old position. This is not the case. The field also
+contains the information about the *velocity* at that time, and it points away from the place where the partner would be now if it had kept its velocity. 
+The field only "is wrong" about changes of the velocity that happened in the meantime.
+
+For the program, this means that it has to remember the complete path of both nuclei. In each step it 
+searches the point in the history of the partner from which light arrives just now. 
+
+**The option `--mode`** selects the model: `classical` (Coulomb force only), `magnetic` (with the magnetic force between the moving charges, but 
+without retardation), `relativistic` (everything described here), `straightline`.
+
+#### In formulas
+
+*Approximations.* Half the distance of closest approach in a head-on collision, and the scattering angle of Rutherford scattering in the center of mass system, are
+
+$$ a = \frac{Z_p Z_t e^2}{\mu v^2} , \qquad \tan\frac{\theta_\mathrm{cm}}{2} = \frac{a}{b} $$
+
+with the reduced mass $\mu$. For the straight line, one can take into account that the nuclei push each other away a bit, by using a larger impact parameter [2]:
+
+$$ b' = b + \frac{\pi}{2}\frac{a}{\gamma} , \qquad \gamma = \frac{1}{\sqrt{1-v^2/c^2}} $$
+
+In the example a = 0.29 fm at 156 MeV/u, and 7.3 fm at 5 MeV/u.
+
+*Equation of motion.* A particle with charge $q$, mass $m$ and velocity $\vec\beta = \vec v/c$ follows
+
+$$ \frac{d\vec v}{dt} = \frac{q}{m\gamma}\left( \vec E + \vec\beta\times\vec B - \vec\beta(\vec\beta\cdot\vec E) \right) , \qquad \frac{d\tau}{dt} = \frac{1}{\gamma} $$
+
+The first two terms are the electric and the magnetic force. The last one makes sure that nothing gets faster than light. $\tau$ is the 
+time shown by a clock that travels with the nucleus (*proper time*). It is needed later.
+
+*Fields.* With the vector $\vec R = R\vec n$ from the retarded position of the partner (charge $q$) to the point of interest, and all quantities of 
+the partner taken at the retarded time, the fields are (Liénard and Wiechert, see [5])
+
+$$ \vec E = \frac{q(\vec n-\vec\beta)}{\gamma^2(1-\vec n\cdot\vec\beta)^3R^2} + \frac{q}{c}\frac{\vec n\times\left((\vec n-\vec\beta)\times\dot{\vec\beta}\right)}{(1-\vec n\cdot\vec\beta)^3R} , \qquad \vec B = \vec n\times\vec E $$
+
+The first term is the field of a charge with constant velocity. The second one is the radiation of an accelerated charge. The retarded time is the solution of
+
+$$ c(t-t_\mathrm{ret}) = \left| \vec r(t) - \vec r_\mathrm{partner}(t_\mathrm{ret}) \right| $$
+
+Newco stores position, velocity and acceleration of each step and interpolates with polynomials of fifth order. The search 
+starts at the previous result, and the exact time is found with Newton's method. The step size is limited, such that the retarded 
+position is always inside of the known history. The simulation has to start far away, where the unknown past of the nuclei doesn't matter.
+
+
+## 3. What the nucleus feels
+
+Now we change the point of view and travel with the nucleus that will be excited. From here, the partner flies past at high speed. Two things are 
+different compared to a charge at rest:
+
+* **The field is contracted.** Field lines of a fast charge are concentrated perpendicular to its motion. The field is stronger when 
+  the partner passes, but it lasts for a shorter time.
+* **There is a magnetic field.** A moving charge is an electric current, and a current has a magnetic field. It is weaker than the electric field by the
+  factor v/c. At 156 MeV/u this is already half of it.
+
+![Field of a moving charge and field pulse](figures/field.png)
+
+*Left: field lines of a charge at rest and in fast motion. Right: field at the position of the Kr nucleus (straight line approximation). Positive values 
+of the component along the beam point in the direction in which the partner moves.*
+
+The numbers are extreme. The electric field reaches 5.6·10<sup>20</sup> V/m, the magnetic field 10<sup>12</sup> Tesla. The pulse 
+lasts for about 0.1 zs, or 10<sup>-22</sup> s.
+
+The travelling nucleus isn't a perfect observer, because it is accelerated. Newco takes two consequences into account. The axes of the nucleus slowly
+rotate relative to the laboratory (*Thomas precession*). And in an accelerated system, clocks at the front run a bit faster than 
+clocks at the back. This sounds like a joke in view of the tiny effect, but it changes the shape of the strong field a little, 
+and this small change looks exactly like the squeezing that causes the excitation. It matters only for very fast beams.
+
+#### In formulas
+
+For a partner with charge $Ze$ that moves with constant velocity $v$ at the distance $b$, the nucleus feels at its proper time $\tau$
+
+$$ E_\perp = \frac{Ze\gamma b}{\left(b^2+\gamma^2v^2\tau^2\right)^{3/2}} , \qquad E_\parallel = -\frac{Ze\gamma v\tau}{\left(b^2+\gamma^2v^2\tau^2\right)^{3/2}} , \qquad B = \frac{v}{c}E_\perp $$
+
+The pulse has the height $\gamma Ze/b^2$ and the duration $b/(\gamma v)$.
+
+In the full calculation the fields of section 2 are transformed into the rest frame of the nucleus, which has the velocity $c\vec\beta$ at this moment:
+
+$$ \vec E' = \gamma(\vec E+\vec\beta\times\vec B) - \frac{\gamma^2}{\gamma+1}\vec\beta(\vec\beta\cdot\vec E) , \qquad \vec B' = \gamma(\vec B-\vec\beta\times\vec E) - \frac{\gamma^2}{\gamma+1}\vec\beta(\vec\beta\cdot\vec B) $$
+
+The next section needs the fields not only in the center, but also at points $\vec r$ close to it. "At the same time" has to mean the same time *for the nucleus*. 
+Such a point belongs to a different time and position in the simulation:
+
+$$ \Delta t = \frac{\gamma}{c}\vec\beta\cdot\vec r , \qquad \Delta\vec x = \vec r + \frac{\gamma^2}{\gamma+1}\vec\beta(\vec\beta\cdot\vec r) $$
+
+Finally the electric field is multiplied by $1+\vec g\cdot\vec r/c^2$, where $\vec g$ is the acceleration that the nucleus feels. This is the effect of the clocks.
+
+
+## 4. Electric and magnetic multipoles
+
+The field at the position of the nucleus is complicated, and the nucleus is complicated, too. Fortunately, the nucleus is small compared to the distance of the partner. 
+So one can sort the field by its shape and keep only the simplest shapes. These are the *multipoles*.
+
+### Electric excitation
+
+![Dipole, quadrupole and octupole part of the electric field](figures/multipoles.png)
+
+* **Dipole (E1): push.** The force is the same everywhere and the nucleus moves as a whole. This is the scattering that we already know. To excite the nucleus, protons 
+  and neutrons have to move against each other. It takes a lot of energy, more than 10 MeV for most of the E1 strength.
+* **Quadrupole (E2): squeeze and stretch.** The side close to the partner is pushed more. Seen from the center, the nucleus is squeezed along the line to the partner 
+  and stretched in the other directions. It is like the tides caused by the moon, with the opposite sign, because charges repel and masses attract. The 
+  nucleus starts to vibrate or to rotate. This is the most important case for low-lying states.
+* **Octupole (E3): pear shape.** The next correction. Each step to a higher multipole makes the effect weaker by the ratio of nuclear radius and distance.
+
+**How to measure the shape of a field?** Imagine a small sphere around the center of the nucleus. At each point of it, look only at the 
+component of the electric field that points outwards or inwards. This is the color in the picture. The dipole is out on one side and in on the other side. The 
+quadrupole is in, out, in, out. To get the strength of one shape, multiply the color on the sphere with the ideal pattern of this shape, 
+and add up everything. All other shapes cancel. This is what newco does at every moment of the collision.
+
+### Magnetic excitation
+
+![Magnetic excitation](figures/magnetic.png)
+
+*Left: a passing charge produces a magnetic field at the position of the nucleus. Right: probability of an electric and a magnetic excitation. The matrix elements are typical, but
+not those of a real nucleus.*
+
+Protons that orbit in the nucleus are small loops of current, and protons and neutrons themselves are small magnets. 
+So the magnetic field acts on the nucleus as well:
+
+* **Magnetic dipole (M1).** The field tries to turn the magnets. Orbital motion and spins of protons and neutrons react differently. Therefore not only the whole nucleus turns, but 
+  its inner structure changes. Typically, a spin flips.
+* **Magnetic quadrupole (M2) and higher.** This is the effect of a magnetic field that is different on both sides of the nucleus.
+
+The recipe is the same as before: **use the same small sphere, and look at the outward component of the magnetic field** instead of the electric field. Nothing 
+else changes. This is why newco can treat both on the same footing. 
+
+The energy dependence is different, however, as shown on the right hand side. For slow beams there is almost no magnetic field and M1 excitation is negligible. For
+faster beams, the field grows with v while the duration decreases with 1/v. So the total magnetic kick becomes constant. The electric field doesn't grow like this and its effect decreases. 
+The ratio of the E2 and M1 probability is 46000 at 5 MeV/u, about 470 at 156 MeV/u, and 120 at 5 GeV/u. M1 excitation remains 
+a small effect in most cases, but it can matter if there is no strong E2 transition.
+
+### Why the potential is not enough
+
+It is common to use the electric potential on the sphere instead of the outward electric field. This was also done in *nuco*, the predecessor of newco. For slow 
+collisions both is the same. For fast ones it is not, because a changing magnetic field creates an electric field as well (induction), and the 
+electric potential doesn't know about it. The fields themselves always give the complete answer.
+
+This has visible consequences. The probability to excite the M = ±1 substates of the 2<sup>+</sup> state (they are explained in the next section) in nuco (simulation in the laboratory system) is only 0.62 times the analytic result at 1 GeV/u, and 0.21 times at 3 GeV/u. Two effects 
+together explain this: the missing induction, and the use of points on the sphere that belong to the same time in the laboratory, but not in the rest frame of the nucleus. 
+Both together give factors of 0.61 and 0.20. The total probability is hardly affected, because these substates are rarely populated.
+
+#### In formulas
+
+The energy of the nucleus in the external field is a sum over all shapes. Each term is a property of the field ($S$) times a property of the nucleus ($M$):
+
+$$ V(\tau) = e^2\sum_{\lambda\mu} \left( S_{E\lambda\mu}(\tau) M_{E\lambda\mu} + S_{M\lambda\mu}(\tau) M_{M\lambda\mu} \right) $$
+
+$\lambda$ is the multipolarity: 1 for dipole, 2 for quadrupole and so on. $\mu = -\lambda\ldots\lambda$ describes the orientation. The sphere has the radius $r$ and $\hat r$ points outwards. The field is described by
+
+$$ S_{E\lambda\mu} = -\frac{1}{\lambda r^{\lambda-1}} \oint Y_{\lambda\mu}^{\ast}(\hat r)\ \hat r\cdot\vec E(\vec r)\ d\Omega , \qquad S_{M\lambda\mu} = -\frac{1}{\lambda r^{\lambda-1}} \oint Y_{\lambda\mu}^{\ast}(\hat r)\ \hat r\cdot\vec B(\vec r)\ d\Omega $$
+
+and the nucleus, with its charge density $\rho$ and current density $\vec j$ in units of e, by the multipole moments (see [2])
+
+$$ M_{E\lambda\mu} = \int \rho\ r^\lambda Y_{\lambda\mu}\ d^3r , \qquad M_{M\lambda\mu} = \frac{-i}{c(\lambda+1)} \int \vec j\cdot\vec L\left(r^\lambda Y_{\lambda\mu}\right) d^3r , \qquad \vec L = -i\vec r\times\nabla $$
+
+*A quick check:* in a homogeneous field only $\lambda=1$ remains, and the sum becomes $-\vec p\cdot\vec E - \vec\mu\cdot\vec B$, the well known energy of an electric and a magnetic dipole moment.
+
+*Where does this come from?* The electric field is $\vec E = -\nabla\phi - \partial\vec A/\partial(ct)$. How it is split into both parts is a matter of convention (*gauge*). One 
+can choose potentials with $\hat r\cdot\vec A = 0$ (Poincaré gauge). Then the outward electric field comes from $\phi$ alone:
+
+$$ \phi(\vec r) = -\int_0^1 \vec r\cdot\vec E(s\vec r)\ ds $$
+
+A field that increases like $r^{\lambda-1}$ gives the factor $1/\lambda$ and the formula above. Since it contains only fields, the result doesn't depend on any gauge. With the 
+usual potential of section 2 (Lorenz gauge) one would have to include $\vec A$, which nuco did not do.
+
+*Numbers.* The integral is replaced by a sum over points on the sphere. For E2, 32 points are enough to separate it exactly from the next multipoles. The radius of the sphere is 0.3% of the 
+distance scale of the field. It has nothing to do with the size of the nucleus, which is part of $M$. Magnetic matrix elements are given in units of $\mu_N\mathrm{fm}^{\lambda-1}$, with $\mu_N = 0.105$ e fm. 
+This small number is one reason why magnetic excitation is weak.
+
+
+## 5. How the nucleus gets excited
+
+**It is a matter of time.** Consider a swing. If it is pushed slowly and released slowly, it follows and is at rest again in the end. A short kick makes it oscillate. A nucleus 
+behaves in the same way. Its "period" is given by the excitation energy: 6.7 zs for 0.617 MeV. The collision at 156 MeV/u takes only 0.1 zs, so this is a real kick. For a 
+state at 25 MeV the period is 0.17 zs. The nucleus begins to follow the slow push, and a part of the excitation vanishes before the partner is gone.
+
+![Excitation during the collision and as function of the level energy](figures/time_evolution.png)
+
+*Left: probability of the 2<sup>+</sup> state while the partner flies by, for the real excitation energy and an artificial one (simple first order calculation on a straight line). 
+Right: excitation probability after the collision for different excitation energies (newco).*
+
+This is why Coulomb excitation at low beam energies reaches only states of a few MeV, while fast beams can excite states at 10 MeV and more. 
+
+**Many ways to the final state.** A quantum state with spin I consists of 2I+1 substates, which differ in the orientation of the spin. The number M is the 
+projection of the spin on the beam axis. During the collision, amplitude flows between all substates of all levels, back and forth. 
+Newco follows all of them at the same time. This is called *coupled channels* calculation. It includes excitation in several steps, for example 
+0<sup>+</sup> → 2<sup>+</sup> → 4<sup>+</sup>. In our example with b = 20 fm, the 4<sup>+</sup> state gets 6.7% of the probability of the 2<sup>+</sup> state at 5 MeV/u, but only 1.3% at 50 MeV/u and 0.5% at 156 MeV/u. For 
+fast beams one step is usually enough.
+
+**The nucleus gets aligned.** Not all substates are populated equally. In a fast collision the kicks along the beam cancel: first the nucleus is pushed forward, then backward. 
+What remains is a squeeze and a stretch in the plane perpendicular to the beam. Exactly this shape belongs to M = ±2:
+
+![Population of the substates](figures/substates.png)
+
+*Top: probability of the 2<sup>+</sup> state (black) and of each of its substates (colors) from slow to fast beams. For slow collisions all substates are populated. For fast ones almost everything goes to M = ±2. 
+Bottom: difference of the two established methods to newco, for the sum of all substates.*
+
+**Newco connects two established methods.** The figure compares it with both of them, also at energies where they are not valid any more:
+
+* **Slow beams, circles: the method of COULEX and GOSIA.** The nuclei move on analytic Rutherford trajectories, the field is the Coulomb field of a point charge, and the coupled channels equations are solved. Everything is non-relativistic, including 
+  the relation between beam energy and velocity. Up to 4 MeV/u this agrees with newco within 0.15%. Then relativity becomes visible: the probability is too low by 1% at 12 MeV/u, 7% at 50 MeV/u, 24% at 200 MeV/u and 46% at 500 MeV/u. The main reason is the velocity, which is too high if it is calculated without relativity.
+* **Fast beams, dashed: the analytic formula of Winther and Alder.** The projectile moves on a straight line, and the excitation is calculated in first order. This agrees with newco within 1% above 500 MeV/u. For slower beams 
+  the approximation gets worse, mainly because the repulsion slows the nuclei down when they come close. The difference is 4% at 130 MeV/u, 10% at 50 MeV/u and 47% at 5 MeV/u.
+
+In between, neither of them is precise: from 20 to 100 MeV/u both are wrong by at least 2%, and at 50 MeV/u by 7% and 10%. Here the full calculation is needed.
+
+At high energies there is a large relative difference for M = 0. It vanishes if newco is
+forced to use a straight line and the matrix element is small. So it is mainly caused by the curvature of the trajectory. In practice it doesn't matter, because the probability is so small.
+
+*Remarks.* The circles are calculated by an independent program (in `make_figures.py`), not by COULEX or GOSIA themselves. These also take into account 
+approximately that the projectile loses the excitation energy (*symmetrization*), which is missing here and in newco. An estimate of this effect for the example is 12% at 1 MeV/u, 2% at 2 MeV/u and 0.4% at 5 MeV/u. 
+The option `--mode classical` of newco is almost the same calculation, but it uses the correct relativistic velocity.
+
+#### In formulas
+
+The amplitudes $a_n$ of all substates $n$ change with the proper time $\tau$ of the nucleus like
+
+$$ i\hbar\frac{da_n}{d\tau} = \sum_m \langle n|V(\tau)|m\rangle\ e^{i(E_n-E_m)\tau/\hbar}\ a_m $$
+
+The matrix elements of $V$ contain the field coefficients $S$ of section 4 and the matrix elements of the nucleus. The orientation can be separated from the nuclear 
+structure (Wigner-Eckart theorem), such that one number per transition is sufficient. This number is the *reduced matrix element*:
+
+$$ \langle I_1M_1|M_{\lambda\mu}|I_2M_2\rangle = (-1)^{I_1-M_1} \begin{pmatrix} I_1 & \lambda & I_2 \cr -M_1 & \mu & M_2 \end{pmatrix} \langle I_1\Vert M_\lambda\Vert I_2\rangle , \qquad B(\lambda; I_1\to I_2) = \frac{\langle I_1\Vert M_\lambda\Vert I_2\rangle^2}{2I_1+1} $$
+
+In the beginning all orientations of the ground state are equally likely. The calculation is done for each of them, and the probability for the final state is the average:
+
+$$ P_f = \frac{1}{2I_0+1}\sum_{M_0}\sum_{M_f} |a_{M_0\to M_f}|^2 $$
+
+If the excitation is weak, one can set $a_m$ to its initial value on the right hand side (*first order*). The amplitude is then the part of the field pulse that oscillates 
+with the frequency of the transition:
+
+$$ a_f = \frac{1}{i\hbar}\int_{-\infty}^{\infty} \langle f|V(\tau)|0\rangle\ e^{i\omega\tau}\ d\tau , \qquad \omega = \frac{E_f-E_0}{\hbar} $$
+
+It is small if the pulse is long compared to the oscillation. The *adiabaticity parameter* compares both times:
+
+$$ \xi = \frac{\omega b}{\gamma v} $$
+
+For $\xi \gg 1$ the probability decreases exponentially. In the example $\xi = 0.08$ at 156 MeV/u, and 0.8 at 5 MeV/u (for b = 15 fm, with the corrected impact parameter $b'$). For a straight line, the integral has an analytic solution with Bessel 
+functions $K_\mu(\xi)$ [2]. Newco prints this result for comparison.
+
+*Why M = ±2?* If $\omega$ is negligible, only the time integral of the field is important. For a fast charge on a straight line, this is the field of a charged wire in the two dimensions $x, y$ perpendicular to the beam. The quadrupole part of 
+its potential is $x^2-y^2$, a combination of $Y_{2,2}$ and $Y_{2,-2}$ without any other component.
+
+
+## 6. From probabilities to cross sections
+
+Nobody can aim with an accuracy of a few fm. In an experiment all impact parameters occur. Imagine a target disc around each nucleus: a ring with a larger 
+radius has more area and is hit more often, but the excitation probability is smaller there. Adding up all rings gives the *cross section*, an effective area.
+
+**Collisions that are too close don't count.** If the nuclei touch each other, there is a nuclear reaction and usually one of them breaks up. These events 
+are lost. Newco describes this with an absorption that depends on the distance. The absorption can be calculated from the known collision 
+probabilities of protons and neutrons and the density of the nuclei (`--absorption trhorho`).
+
+![Absorption and cross section](figures/cross_section.png)
+
+*Top: probability that no nuclear reaction happens. It is 50% at b = 12.9 fm. Bottom: contribution of the impact parameters to the cross section. The filled area is the result, 574 mb. The dashed line shows what would be expected without
+nuclear reactions.*
+
+**Angle and distance belong together.** The scattering angle tells how close the collision was. In the example, 1° in the laboratory corresponds to b = 20 fm, and 0.5° to b = 40 fm. The angle for b = 12.9 fm, where 
+half of the nuclei get lost, is 1.6°. An experiment that accepts only small angles selects collisions that are safely free of nuclear reactions. Newco can restrict the cross section to a range of 
+angles, and it can take into account the limited angular resolution.
+
+**Thick targets.** The beam loses energy on its way through the target, and the cross section changes with it. Newco averages over the depth in the 
+target. It also takes into account that many small deflections in the target blur the scattering angle.
+
+#### In formulas
+
+With the probability $P(b)$ from section 5 and the probability $T(b)$ to survive without nuclear reaction the cross section is
+
+$$ \sigma = 2\pi\int_0^\infty P(b)\ T(b)\ b\ db , \qquad T(b) = \exp\left( -\frac{2}{\hbar}\int W(r(t))\ dt \right) $$
+
+$W(r)$ is the imaginary part of the optical potential. In the t-ρρ approximation it follows from the densities $\rho_i(r)$ of protons and neutrons in both nuclei and the measured cross sections $\sigma_{ij}$ between free nucleons,
+
+$$ W(r) = \frac{\hbar v}{2}\sum_{i,j=p,n} \sigma_{ij} \iint \rho_i(\vec r_1)\ \rho_j(\vec r_2)\ g(\vec r+\vec r_2-\vec r_1)\ d^3r_1\ d^3r_2 $$
+
+where $g$ describes the short range of the force between two nucleons. A restriction of the scattering angle adds a factor to the integral over $b$. It is the probability that a particle with the angle $\theta(b)$ is accepted.
+
+
+## 7. Angular distribution of the gamma rays
+
+The excited nucleus lives very long compared to the collision (12 ps for the 2<sup>+</sup> state of <sup>80</sup>Kr) and then emits a gamma ray. Two effects determine in which directions it goes.
+
+**First effect: alignment.** Each substate M emits gamma rays with its own pattern. If all M were populated equally, the sum of all patterns would be the same in all directions. But section 5 showed that 
+fast collisions populate mainly M = ±2. So we see mainly the pattern of M = ±2: most gamma rays are emitted sideways and almost none along the beam. 
+
+There is a simple reason for the latter. A photon carries an angular momentum of exactly ±1 along its own direction. If it flies along the beam, it can only remove ±1 from M. 
+But the nucleus has to go from M = ±2 to the ground state with M = 0. This isn't possible.
+
+**Second effect: motion.** The Kr nuclei are still moving with half of the speed of light when they emit the gamma ray. Seen from the laboratory, the radiation is thrown forward, like rain on the windshield of a fast car. At the same time the energy of 
+the gamma rays depends on the angle (Doppler effect). Instead of 0.617 MeV, the detector sees 1.09 MeV in forward direction, 0.53 MeV at 90°, and 0.35 MeV in backward direction.
+
+![Gamma ray patterns](figures/gamma_pattern.png)
+
+*Gamma intensity as function of the direction, for a transition 2<sup>+</sup> → 0<sup>+</sup>. The distance from the center is the intensity. Gray: pure substates. Orange: calculated for <sup>80</sup>Kr in its rest frame, integrated over all 
+impact parameters. It is almost the pattern of M = ±2. Blue: the same in the laboratory. The maximum is at 33°.*
+
+For a target nucleus, which is almost at rest, the second effect is absent. To compare the yields of projectile and target excitation in one experiment, 
+one therefore needs both angular distributions and the efficiency of the detectors at the shifted energies. Newco writes everything into a file (`--gamma-file`).
+
+**More complicated decays.** Three more things are taken into account if the necessary matrix elements are given:
+
+* *Feeding:* a level can be populated by the decay of a higher level. It then inherits a part of the alignment.
+* *Mixed transitions:* some transitions are E2 and M1 at the same time. Both waves interfere, and this can change the pattern a lot, even if one of them is weak.
+* *Conversion:* instead of a gamma ray, the nucleus can kick out an electron of the atom. The conversion coefficients have to be given by the user.
+
+#### In formulas
+
+The scattered particles are accepted at all azimuthal angles. Then the populations $P(M)$ of the substates contain everything that is needed. They are normalized to $\sum_M P(M) = 1$. In the rest frame of the nucleus, the distribution of the angle $\theta$ relative to the beam is
+
+$$ W(\theta) = 1 + \sum_{k=2,4,\ldots} a_k P_k(\cos\theta) , \qquad a_k = A_k B_k $$
+
+$P_k$ are the Legendre polynomials. The average of $W$ over all directions is one. $B_k$ describes the alignment of the excited state, with a Clebsch-Gordan coefficient:
+
+$$ B_k = \sqrt{2I+1}\sum_M (-1)^{I-M} \langle I\ M\ I\ {-M}|k\ 0\rangle\ P(M) $$
+
+It is zero for all $k>0$ if all $P(M)$ are equal. $A_k$ describes the transition to a state with spin $I_f$. With the multipolarities $\lambda$ and $\lambda'=\lambda+1$ and the mixing ratio $\delta$ (the ratio of both amplitudes) it is
+
+$$ A_k = \frac{F_k(\lambda\lambda I_fI) + 2\delta F_k(\lambda\lambda'I_fI) + \delta^2F_k(\lambda'\lambda'I_fI)}{1+\delta^2} $$
+
+$$ F_k(\lambda\lambda'I_fI) = (-1)^{I_f+I-1}\sqrt{(2k+1)(2I+1)(2\lambda+1)(2\lambda'+1)} \begin{pmatrix} \lambda & \lambda' & k \cr 1 & -1 & 0 \end{pmatrix} \begin{Bmatrix} \lambda & \lambda' & k \cr I & I & I_f \end{Bmatrix} $$
+
+*Example:* for $2^+\to0^+$ the pure substates have simple patterns, with $x = \cos\theta$:
+
+$$ W_{M=0} = \frac{15}{2}x^2(1-x^2) , \qquad W_{M=\pm1} = \frac{5}{4}(1-3x^2+4x^4) , \qquad W_{M=\pm2} = \frac{5}{4}(1-x^4) $$
+
+The last one has $a_2=-0.71$ and $a_4=-0.29$. The calculation for <sup>80</sup>Kr gives $a_2 = -0.68$ and $a_4 = -0.26$.
+
+*Laboratory.* For a nucleus that moves along the beam with $\beta = v/c$, a gamma ray at the laboratory angle $\theta$ was emitted at the angle $\theta'$ in the rest frame. Its energy and its intensity per solid angle change as well:
+
+$$ \cos\theta' = \frac{\cos\theta-\beta}{1-\beta\cos\theta} , \qquad E = E'\frac{\sqrt{1-\beta^2}}{1-\beta\cos\theta} , \qquad \frac{d\sigma}{d\Omega} = \frac{\sigma}{4\pi}W(\theta')\frac{1-\beta^2}{(1-\beta\cos\theta)^2} $$
+
+*Decay rate.* The lifetime and the branching follow from the same matrix elements as the excitation. The partial width is
+
+$$ \Gamma(\lambda) = \frac{8\pi(\lambda+1)}{\lambda\left((2\lambda+1)!!\right)^2} \left(\frac{E_\gamma}{\hbar c}\right)^{2\lambda+1} e^2\ B(\lambda; I\to I_f) $$
+
+with $B$ in units of fm<sup>2λ</sup>. The lifetime is $\hbar$ divided by the sum of all partial widths.
+
+
+## 8. How far can the results be trusted?
+
+**Comparison with known results**
+
+| What | Compared with | Result |
+|---|---|---|
+| excitation, straight line | analytic result of Winther and Alder, each substate | agrees within about 10<sup>-4</sup> for weak excitation, 0.2 to 3 GeV/u |
+| excitation, full calculation at low energy | independent non-relativistic calculation of the COULEX type, sum and each substate (b = 20 fm) | agrees within 0.2% from 1 to 4 MeV/u |
+| excitation, `--mode classical` | the same, but with the relativistic velocity | agrees within about 10<sup>-4</sup>, 1 to 30 MeV/u |
+| excitation, full calculation at high energy | the same (b = 15 fm, total probability) | 2.7% difference at 156 MeV/u, 0.5% at 1 GeV/u |
+| excitation cross section for b > 15 fm | the same | the analytic result is 32% too low at 10 MeV/u, 9% at 50 MeV/u, 3% at 156 MeV/u, 0.1% at 1 GeV/u |
+| nuclear reactions | independent calculation (Python), and measured <sup>12</sup>C+<sup>12</sup>C cross sections | same as the independent calculation, 4 to 8% above the data |
+| energy loss in the target | NIST table for protons, 50 to 300 MeV | within 2.5%. Not tested for heavy ions |
+
+Many more tests are built in (`make test`).
+
+**What is not included**
+
+* *Excitation by the nuclear force.* Only the losses due to nuclear reactions are described. Close to the grazing angle, nuclear and Coulomb excitation can interfere.
+* *Real part of the nuclear potential.* The attraction doesn't change the trajectory.
+* *Energy loss due to the excitation, and due to radiation.* The trajectory doesn't know about the excitation.
+* *Size of the partner.* It is treated as a point charge. This is correct as long as the nuclei don't overlap.
+* *Size of the nucleus compared to the contracted field.* If b/γ gets smaller than the nuclear radius (several GeV/u), excitation in several steps isn't reliable any more. There will be a warning.
+* *Loss of alignment before the decay.* The magnetic field of the atomic electrons can turn the spin of the nucleus (*deorientation*).
+* *Direction of the scattered nucleus.* For the Doppler effect it is assumed to move along the beam.
+
+All figures can be reproduced with `doc/make_figures.py`.
+
+
+## 9. References
+
+1. K. Alder, A. Winther, *Electromagnetic Excitation*, North-Holland (1975). The standard book, for low beam energies.
+2. A. Winther, K. Alder, *Relativistic Coulomb excitation*, Nucl. Phys. A319 (1979) 518. The straight line approximation.
+3. R. Matzdorf, G. Soff, G. Mehler, *Elastic collisions of heavy ions at intermediate energies*, Z. Phys. D 6 (1987) 5. Trajectories with retardation. 
+4. A.N.F. Aleixo, C.A. Bertulani, *Coulomb excitation in intermediate-energy collisions*, Nucl. Phys. A505 (1989) 448.
+5. J.D. Jackson, *Classical Electrodynamics*, Wiley. Fields of moving charges.
+6. C.A. Bertulani et al., *Intermediate energy Coulomb excitation as a probe of nuclear structure at radioactive beam facilities*, Phys. Rev. C 68 (2003) 044609.

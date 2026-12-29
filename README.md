@@ -90,6 +90,8 @@ The gamma rays of the projectile are then emitted with the velocity behind the t
 is printed, `--gamma-beta` changes the velocity.
 
 # Physics
+The physics is explained from the ground up, with pictures, in [doc/physics.md](doc/physics.md). Here is only a short technical summary:
+
 * **Retarded positions** (`trajectory.d`): the supporting point where the world-line crosses the past light cone is
   searched starting from the previous result, then Newton's method is used on the spline between two points.
   On average this takes two steps. The step size of the trajectory is limited such that retarded
