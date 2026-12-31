@@ -140,7 +140,20 @@ lasts for about 0.1 zs, or 10<sup>-22</sup> s.
 The travelling nucleus isn't a perfect observer, because it is accelerated. Newco takes two consequences into account. The axes of the nucleus slowly
 rotate relative to the laboratory (*Thomas precession*). And in an accelerated system, clocks at the front run a bit faster than 
 clocks at the back. This sounds like a joke in view of the tiny effect, but it changes the shape of the strong field a little, 
-and this small change looks exactly like the squeezing that causes the excitation. It matters only for very fast beams.
+and this small change looks exactly like the squeezing that causes the excitation.
+
+Each effect alone would be noticeable for very fast beams. But they have opposite signs and nearly cancel. This is how much 
+the probability to excite the 2<sup>+</sup> state changes if they are left out (<sup>80</sup>Kr on <sup>197</sup>Au, b = 15 fm):
+
+| Energy | without the clocks | without the precession | without both |
+|---|---|---|---|
+| 156 MeV/u | +0.24% | -0.23% | +0.01% |
+| 1 GeV/u | +0.44% | -0.37% | +0.07% |
+| 10 GeV/u | +2.5% | -2.3% | +0.13% |
+
+So one could as well ignore both, but not only one of them. There is still a good reason to include them. Without the precession, a simulation 
+in the laboratory system and one in the center of mass system give slightly different results (0.07% at 156 MeV/u, 0.4% at 10 GeV/u). 
+Nature doesn't care about our choice of the system, so a correct calculation must not depend on it.
 
 #### In formulas
 

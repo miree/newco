@@ -6,6 +6,7 @@ It is a rewrite of [nuco](https://github.com/miree/nuco) (*nu*clear *co*llision)
 Notable improvements over nuco are:
 * magnetic excitations
 * a more accurate multipole expansion of the electromagnetic field
+* the rest frame of the nucleus is accelerated: Thomas precession and position dependent clock rate (both are small and nearly cancel)
 * nuclear absorption and nuclear excitation
 * differential cross sections with interference between impact parameters
 * gamma ray angular distributions

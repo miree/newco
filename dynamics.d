@@ -197,8 +197,9 @@ abstract class CollisionDynamics
 	 +
 	 + Since the rest frame is accelerated, clocks at dr run faster than in the center by a factor 1+a*dr/c^2. The electric 
 	 + field per unit of proper time of the nucleus, F(d/dtau, d/dr), contains this factor. a*dr/c^2 is 
-	 + tiny, but together with the strong homogeneous part of the field it has the shape of a quadrupole field. This is 
-	 + essential for E2 excitation at high energies, where a is proportional to gamma.
+	 + tiny, but together with the strong homogeneous part of the field it has the shape of a quadrupole field. The influence 
+	 + on E2 excitation grows with the energy (80Kr on 197Au, b=15 fm: 0.2% at 156 MeV/u, 2.5% at 10 GeV/u), but it is almost 
+	 + completely canceled by the Thomas precession (RestFrame.omega_thomas). Never include only one of them.
 	 +/
 	abstract void field(int n, ref const RestFrame f, in Vec3 dr, out Vec3 E, out Vec3 B);
 }
