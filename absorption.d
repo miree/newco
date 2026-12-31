@@ -31,7 +31,9 @@
  + For a straight line this is the usual eikonal result with relativistic kinematics. 
  +
  + The real part V only changes the phase, by -1/hbar * int V(r(t)) dt. This matters if the amplitudes of different impact 
- + parameters are added (see eikonal module). The influence of V on the trajectory is not considered.
+ + parameters are added (see eikonal module). By default, the influence of V on the trajectory is not considered. The change of the
+ + scattering angle is then contained only in the phase: hbar*d(phase)/db is the change of the transverse momentum in first order. 
+ + With add_nuclear_force() the attraction is a part of the equations of motion.
  + Both parts can excite the nuclei if their surface is deformed (see excitation module).
  +/
 module absorption;
@@ -201,6 +203,12 @@ class OpticalPotential
 	}
 }
 
+/// let the real part of the potential act on the trajectory. Has to be called before the simulation
+void add_nuclear_force(CollisionDynamics dyn, const OpticalPotential U) {
+	auto local = U.local(dyn);
+	dyn.nuclear_force = (double r) => -local.derivative(r)[0];
+}
+
 struct NuclearPhase
 {
 	double real_part      = 0; // phase shift by the real part, positive for attraction
@@ -311,4 +319,23 @@ unittest { // real part
 	U.real_folding = true;
 	phase = nuclear_phase(dyn, U.local(dyn));
 	assert(isClose(phase.real_part, phase.imaginary_part*nn_real_ratio(energy_from_beta(0.4)), 1e-12));
+}
+unittest { // a weak nuclear force changes the transverse momentum by hbar*d(phase)/db
+	auto U = new OpticalPotential;
+	U.add_absorption("ws:0:9:0.7");
+	U.add_real("ws:0.5:9:0.7");
+	enum double b = 11, h = 0.02;
+	foreach(mode;["classical","relativistic"]) foreach(beta;[0.2,0.5,0.8]) {
+		CollisionDynamics run(double b, bool force) {
+			auto dyn = create_dynamics(mode, TrajectoryParameters(40,208,20,82,beta,b,ReferenceFrame.cm));
+			if (force) add_nuclear_force(dyn, U);
+			return simulate(dyn, 1e-9, 1e6);
+		}
+		double phase(double b) { auto dyn = run(b, false); return nuclear_phase(dyn, U.local(dyn)).real_part; }
+		auto   tps    = TrajectoryParameters(40,208,20,82,beta,b);
+		double bc     = tps.beta_cm;
+		double k      = (mode == "classical" ? tps.reduced_mass*beta : 208*NatureConstants.u*gamma(bc)*bc)/NatureConstants.hc;
+		double change = run(b, true).summary.theta_cm - run(b, false).summary.theta_cm;
+		assert(change < 0 && isClose(k*change, (phase(b+h)-phase(b-h))/(2*h), 0.03));
+	}
 }

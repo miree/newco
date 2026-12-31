@@ -74,6 +74,11 @@ abstract class CollisionDynamics
 	TrajectoryParameters tps;
 	WorldLine[2]         worldlines; // everything that is known about the trajectories so far
 
+	/+ Radial component of the nuclear force [MeV/fm] as a function of the distance [fm] in the center of mass system,
+	 + positive if repulsive. null if there is none
+	 +/
+	double delegate(double) nuclear_force;
+
 	this(TrajectoryParameters tps) {
 		m = [tps.Ap*NatureConstants.u, tps.At*NatureConstants.u];
 		q = [tps.Zp, tps.Zt];
@@ -82,6 +87,22 @@ abstract class CollisionDynamics
 
 	/// acceleration [fm/zs^2] of both particles
 	abstract void acceleration(double t, in Vec[2] x, in Vec[2] v, out Vec[2] a);
+
+	/+ Add the acceleration by the nuclear force F = dp/dt. It has a short range and acts between the surfaces, not between the centers. So 
+	 + there is no retardation like in the electromagnetic field. Instead, the force depends on the distance at the 
+	 + same time in the center of mass system, where optical potentials are defined, and is opposite for both nuclei. 
+	 + Therefore the simulation has to be done in this system.
+	 +/
+	protected void add_nuclear_acceleration(in Vec[2] x, in Vec[2] v, ref Vec[2] a) {
+		assert(tps.frame == ReferenceFrame.cm);
+		Vec    r = x[0]-x[1];
+		double R = r.length;
+		Vec    F = r * (nuclear_force(R)/R);
+		foreach(i;0..2) {
+			Vec beta = v[i]/c;
+			a[i] = a[i] + (F - beta*(beta*F)) * ((i == 0 ? 1 : -1)*c*c/(m[i]*gamma(beta.length)));
+		}
+	}
 
 	/// initial velocities [c] of both particles in the simulation frame
 	double[2] init_beta() {
@@ -115,6 +136,7 @@ abstract class CollisionDynamics
 		Vec[2] v = [Vec(ys[4..6]), Vec(ys[6..8])];
 		Vec[2] a;
 		acceleration(t, x, v, a);
+		if (nuclear_force) add_nuclear_acceleration(x, v, a);
 		// pack calculated results to output array
 		dydts[0..2] = v[0].data;
 		dydts[2..4] = v[1].data;
@@ -230,6 +252,14 @@ class NonRelativisticCollisionDynamics : CollisionDynamics
 		Vec    F   = r21 * (NatureConstants.ahc*q[0]*q[1]/(R*R*R)); // [MeV/fm]
 		a[0] = F * ( c*c/m[0]);
 		a[1] = F * (-c*c/m[1]);
+	}
+	// this is possible in any frame
+	override void add_nuclear_acceleration(in Vec[2] x, in Vec[2] v, ref Vec[2] a) {
+		Vec    r = x[0]-x[1];
+		double R = r.length;
+		Vec    F = r * (nuclear_force(R)/R);
+		a[0] = a[0] + F * ( c*c/m[0]);
+		a[1] = a[1] + F * (-c*c/m[1]);
 	}
 	/+ The nuclear clock shows the simulation time, not the proper time. Using time dilation without the 
 	 + corresponding transformation of the fields would be inconsistent: the result would
@@ -350,6 +380,7 @@ class StraightLineCollisionDynamics : RelativisticCollisionDynamics
 		a[0] = Vec([0,0]);
 		a[1] = Vec([0,0]);
 	}
+	override void add_nuclear_acceleration(in Vec[2] x, in Vec[2] v, ref Vec[2] a) {}
 }
 
 /// names of all available models
@@ -438,13 +469,19 @@ struct CollisionSimulation
 struct TrajectorySummary
 {
 	double t0, dmin;            // time [zs] and distance [fm] of closest approach (in the simulation frame)
-	double theta_lab, theta_cm; // scattering angle of the projectile [rad]
+	double theta_lab, theta_cm; // scattering angle of the projectile [rad], negative if it is deflected towards the target
 }
 
 /// create the dynamics object for the given mode and calculate the trajectories
 CollisionDynamics simulate(string mode, TrajectoryParameters tps, double accuracy, double timeframe) {
+	return simulate(create_dynamics(mode, tps), accuracy, timeframe);
+}
+/// same for a dynamics object that is already there, e.g. with a nuclear force
+CollisionDynamics simulate(CollisionDynamics dynamics, double accuracy, double timeframe) {
 	import gsl_import;
-	auto dynamics   = create_dynamics(mode, tps);
+	if (dynamics.nuclear_force && dynamics.tps.frame != ReferenceFrame.cm && 
+	    !cast(NonRelativisticCollisionDynamics)dynamics && !cast(StraightLineCollisionDynamics)dynamics) // no force on a straight line
+		throw new Exception("relativistic trajectories with nuclear force have to be simulated in the center of mass system");
 	auto simulation = CollisionSimulation(accuracy, gsl_odeiv2_step_rkf45);
 	simulation.run(dynamics, -timeframe, timeframe);
 	return dynamics;
@@ -507,4 +544,52 @@ unittest { // Lorentz invariance: lab and cm system calculations have to agree
 		auto cm  = thetas("relativistic", TrajectoryParameters(80,197,36,79,beta,15,ReferenceFrame.cm));
 		assert(isClose(lab[0], cm[0], 1e-5) && isClose(lab[1], cm[1], 1e-5));
 	}
+}
+unittest { 
+	/+ Nuclear and Coulomb force, compared with the integral over r that follows from conservation of energy and angular momentum:
+	 +   theta = pi - 2*int_r0^inf L/(r^2*p(r)) dr,  p(r)^2 = (E-U)^2/c^2 - (M*c)^2 - L^2/r^2   (target infinitely heavy)
+	 + and the same with p(r)^2 = 2*M*(E-U) - L^2/r^2 and the reduced mass M in the classical mode, for any target
+	 +/
+	enum double V0 = 60, R = 10, d = 0.7; // Woods-Saxon
+	double V(double r)     { return -V0/(1+exp((r-R)/d)); }
+	double force(double r) { double f = 1/(1+exp((r-R)/d)); return -V0*f*(1-f)/d; }
+	foreach(relativistic;[false,true]) foreach(beta;[0.2,0.4,0.8]) foreach(b;[8.0,11.5,13.0]) {
+		auto   tps = TrajectoryParameters(80, relativistic ? 1_000_000_000 : 197, 36, 79, beta, b, ReferenceFrame.cm);
+		double M   = relativistic ? 80*NatureConstants.u : tps.reduced_mass, L = M*beta*(relativistic ? gamma(beta) : 1)*b;
+		double p2(double u) { // u=1/r, energies in MeV
+			double U = V(1/u) + 36*79*NatureConstants.ahc*u;
+			return (relativistic ? (M*gamma(beta)-U)^^2-M*M : 2*M*(M*beta*beta/2-U)) - L*L*u*u;
+		}
+		// closest approach: first zero for increasing u
+		double u1 = 1e-9, u2 = u1;
+		while (p2(u2) > 0) { u1 = u2; u2 += 1e-4; }
+		foreach(i;0..60) { double u = (u1+u2)/2; if (p2(u) > 0) u1 = u; else u2 = u; }
+		// u = u1*sin(phi) removes the singularity
+		enum int N = 20000;
+		double sum = 0;
+		foreach(i;0..N) { double phi = PI/2*(i+0.5)/N; sum += PI/2/N*L*u1*cos(phi)/sqrt(p2(u1*sin(phi))); }
+		auto dyn = create_dynamics(relativistic ? "relativistic" : "classical", tps);
+		dyn.nuclear_force = &force;
+		double theta = simulate(dyn, test_accuracy, test_timeframe).summary.theta_cm;
+		assert(isClose(theta, PI-2*sum, 1e-4, 1e-6));
+		assert(fabs(theta - thetas(relativistic ? "relativistic" : "classical", tps)[1]) > 1e-4); // the force matters
+	}
+}
+unittest { // nuclear force in the classical mode: any frame. Relativistic: only the center of mass system
+	import std.exception;
+	double force(double r) { return -20*exp(-(r/8)^^2); }
+	double[] theta;
+	foreach(frame;[ReferenceFrame.lab,ReferenceFrame.cm]) {
+		auto dyn = create_dynamics("classical", TrajectoryParameters(80,197,36,79,0.3,12,frame));
+		dyn.nuclear_force = &force;
+		auto s = simulate(dyn, test_accuracy, test_timeframe).summary;
+		theta ~= [s.theta_cm, s.theta_lab];
+		dyn = create_dynamics("relativistic", dyn.tps);
+		dyn.nuclear_force = &force;
+		if (frame == ReferenceFrame.lab) assertThrown(simulate(dyn, test_accuracy, test_timeframe));
+		dyn = create_dynamics("straightline", dyn.tps);
+		dyn.nuclear_force = &force;
+		assert(simulate(dyn, test_accuracy, test_timeframe).summary.theta_cm == 0);
+	}
+	assert(isClose(theta[0], theta[2], 1e-6) && isClose(theta[1], theta[3], 1e-6));
 }

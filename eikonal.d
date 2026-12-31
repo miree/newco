@@ -25,9 +25,11 @@
  + (C.A. Bertulani, C.M. Campbell, T. Glasmacher, Comput. Phys. Commun. 152, 317 (2003), Eq. (76)). a(b) is the amplitude 
  + from the coupled equations for a change mu of the magnetic quantum number. The phase chi has two parts
  +  - Coulomb phase 2*eta*ln(k*b), with a small correction such that hbar*dchi/db is the momentum transfer in the simulated trajectory
- +  - nuclear phase from the optical potential, with an imaginary part that describes the absorption.
+ +  - nuclear phase from the optical potential, with an imaginary part that describes the absorption. If the nuclear force is included in 
+ +    the trajectories, the real part is already contained in the momentum transfer and must not be added again.
  + If exp(i*chi) changes fast and everything else slowly, this is the same as the classical cross section 2*pi*b*db*P(b) at the
- + scattering angle theta(b). This isn't fulfilled where the nuclei touch, because absorption cuts off the wave.
+ + scattering angle theta(b). This isn't fulfilled where the nuclei touch, because absorption cuts off the wave. With a nuclear force, several b 
+ + can have the same angle, and theta(b) can have a maximum. The classical cross section is infinite there (rainbow), but its integral isn't.
  +
  + Only valid for small scattering angles. The amplitudes are used as if their z-axis was perpendicular to the momentum transfer. 
  +/
@@ -39,6 +41,7 @@ import std.algorithm;
 import kinematics;
 import dynamics;
 import absorption : NuclearPhase;
+import angular_cut : unwrap;
 
 /// momentum and strength of the Coulomb interaction in the center of mass system
 struct WaveParameters
@@ -130,13 +133,14 @@ class Eikonal
 		double[]       b;
 		double         slope;     // d(log(imaginary phase))/d(log(b)) at the smallest impact parameter
 		Splines        functions; // of log(b)
-		enum { angle, log_absorption, real_ratio, coulomb, first_amplitude } // indices
+		enum { b_angle, log_absorption, real_ratio, coulomb, first_amplitude } // indices
 		struct Channel { int level, abs_mu; bool elastic; } // for each pair of amplitudes (real and imaginary part)
 		Channel[]      channels;
 		int            n_initial;
+		double[]       fine_x, fine_theta; // log(b) and angle, close enough to have at most one solution of theta(b)=theta in between
 	}
 
-	/+ b has to be spaced logarithmically, theta_cm are the scattering angles (all positive) of the simulation, twoI the spins of all 
+	/+ b has to be spaced logarithmically, theta_cm are the scattering angles of the simulation (negative on the other side), twoI the spins of all 
 	 + levels. amplitudes[i][initial substate][state] are the results of the coupled equations for b[i] without absorption, or null
 	 + if they don't matter because of the absorption. This is allowed only at small b.
 	 +/
@@ -144,11 +148,12 @@ class Eikonal
 		import std.array, std.exception;
 		size_t n = b.length;
 		assert(n >= 6 && theta_cm.length == n && phase.length == n && amplitudes.length == n);
-		enforce(theta_cm.all!(t => t > 0), "scattering angles have to be positive to calculate differential cross sections");
+		enforce(theta_cm.all!(t => isFinite(t)) && theta_cm[$-1] > 0, "scattering angles are needed to calculate differential cross sections");
+		auto theta = unwrap(theta_cm);
 		this.par  = par;
 		this.b    = b.dup;
 		functions = Splines(log(b[0]), log(b[$-1]/b[0])/(n-1));
-		functions.add(theta_cm.map!(t => log(t)).array);
+		functions.add(iota_map(n, i => b[i]*theta[i])); // almost constant for large b
 		// ratio of real and imaginary phase is a much smoother function than the phases
 		auto la = new double[n], ratio = new double[n];
 		foreach(i;0..n) {
@@ -162,12 +167,18 @@ class Eikonal
 
 		// y = b*(q-2*eta/b), with the momentum transfer q of the trajectory, goes to 0 like 1/b
 		auto y = Splines(functions.x0, functions.h);
-		y.add(iota_map(n, i => b[i]*2*par.k*sin(theta_cm[i]/2) - 2*par.eta));
+		y.add(iota_map(n, i => b[i]*2*par.k*sin(theta[i]/2) - 2*par.eta));
 		auto correction = new double[n];
 		correction[n-1] = -y.y[0][n-1];
 		double h = functions.h;
 		foreach_reverse(i;0..n-1) correction[i] = correction[i+1] - h/2*(y.y[0][i]+y.y[0][i+1]) + h^^3/24*(y.y2[0][i]+y.y2[0][i+1]);
 		functions.add(correction);
+
+		enum int fine = 8;
+		foreach(i;0..(n-1)*fine+1) {
+			fine_x     ~= i == (n-1)*fine ? log(b[n-1]) : functions.x0+h*i/fine;
+			fine_theta ~= angle_at(fine_x[$-1]);
+		}
 
 		size_t first = amplitudes.countUntil!(a => a.length > 0);
 		enforce(amplitudes[$-1].length > 0, "no amplitudes for differential cross sections");
@@ -195,32 +206,41 @@ class Eikonal
 	}
 
 	/// angles smaller than this need larger impact parameters
-	double min_angle() const { return exp(angle_at(taper_start*b[$-1])); }
-	double max_angle() const { return exp(functions.y[angle][0]); }
-	private double angle_at(double b) const { double[1] f; functions.eval(log(b), f[]); return f[0]; }
+	double min_angle() const { return angle_at(log(taper_start*b[$-1])); }
+	double max_angle() const { return fmin(PI, fine_theta.map!(t => fabs(t)).maxElement); }
+	private double angle_at(double x) const { double[1] f; functions.eval(x, f[]); return f[0]*exp(-x); }
 
-	/// impact parameter for this scattering angle in the simulation, nan if it is outside of the scan
-	double impact_parameter(double theta_cm) const {
-		double lt = log(theta_cm), x1 = log(b[0]), x2 = log(b[$-1]);
-		if (!(lt <= functions.y[angle][0] && lt >= functions.y[angle][$-1])) return double.nan;
-		foreach(i;0..60) {
-			double x = (x1+x2)/2;
-			if (angle_at(exp(x)) > lt) x1 = x; else x2 = x;
+	/// all log(b) with this scattering angle in the simulation, on any side of the target. Nothing if it is outside of the scan
+	private double[] solutions(double theta_cm) const {
+		double[] result;
+		foreach(turn;-1..2) foreach(side;[1,-1]) {
+			double target = 2*PI*turn+side*theta_cm;
+			foreach(i;1..fine_x.length) {
+				bool above = fine_theta[i-1] >= target;
+				if (above == (fine_theta[i] >= target)) continue;
+				double x1 = fine_x[i-1], x2 = fine_x[i];
+				foreach(k;0..50) {
+					double x = (x1+x2)/2;
+					if ((angle_at(x) >= target) == above) x1 = x; else x2 = x;
+				}
+				result ~= (x1+x2)/2;
+			}
 		}
-		return exp((x1+x2)/2);
+		return result;
 	}
 
 	/// dsigma/dOmega [fm^2/sr] of all levels from the classical relation between angle and impact parameter. Zero outside of the scan
 	double[] classical(double theta_cm) const {
-		auto   result = new double[channels.map!(c => c.level).maxElement+1];
+		auto result = new double[channels.map!(c => c.level).maxElement+1];
+		auto f      = new double[functions.y.length];
 		result[] = 0;
-		double b = impact_parameter(theta_cm);
-		if (isNaN(b)) return result;
-		double x = log(b);
-		auto   f = new double[functions.y.length];
-		functions.eval(x, f);
-		double weight = b*b/(sin(theta_cm)*theta_cm*fabs(functions.derivative(angle, x)))*exp(-2*exp(log_imaginary(x,f)))/n_initial;
-		foreach(i,c;channels) result[c.level] += weight*(f[first_amplitude+2*i]^^2+f[first_amplitude+2*i+1]^^2);
+		foreach(x;solutions(theta_cm)) {
+			functions.eval(x, f);
+			double b      = exp(x);
+			double dtheta = (functions.derivative(b_angle, x)-f[b_angle])/b; // d(theta)/d(log(b))
+			double weight = b*b/(sin(theta_cm)*fabs(dtheta))*exp(-2*exp(log_imaginary(x,f)))/n_initial;
+			foreach(i,c;channels) result[c.level] += weight*(f[first_amplitude+2*i]^^2+f[first_amplitude+2*i+1]^^2);
+		}
 		return result;
 	}
 	/// Rutherford cross section [fm^2/sr]
@@ -388,6 +408,35 @@ unittest { // elastic scattering with Coulomb field and absorption
 	assert(wave.waves(2*grazing)[0] < 0.02*wave.rutherford(2*grazing) && isClose(wave.waves(grazing/4)[0], wave.rutherford(grazing/4), 0.05));
 	foreach(i;50..100) highest = fmax(highest, wave.waves(i*0.01*grazing)[0]/wave.rutherford(i*0.01*grazing));
 	assert(highest > 1.2 && highest < 1.4); // first maximum of the Fresnel pattern is 1.37 for a sharp edge
+}
+unittest { 
+	/+ An attractive nuclear potential can be described by its phase, or by the change of the angles. Then the angle has a maximum and 
+	 + changes its sign, but the integral of the classical cross section doesn't change
+	 +/
+	import std.array;
+	auto   par = WaveParameters(100, 60, 1, 0);
+	auto   b   = logarithmic(7, 250, 300);
+	double V(double b)     { return 60/(1+exp((b-10)/0.8)); } // real phase
+	double slope(double b) { double f = V(b)/60; return -60*f*(1-f)/0.8; }
+	auto   phase   = (double b, bool real_part) => NuclearPhase(real_part ? V(b) : 0, exp((12-b)/0.6));
+	Complex!double[][] amplitudes(double b) { return [[complex(1.0,0.0), complex(0.1*exp(-b/15),0.0)]]; }
+	Eikonal make(bool force) {
+		auto theta = b.map!(b => 2*asin((2*par.eta/b + (force ? slope(b) : 0))/(2*par.k))).array;
+		return new Eikonal(par, b, theta, b.map!(b => phase(b, !force)).array, [0,0], b.map!amplitudes.array);
+	}
+	auto with_phase = make(false), with_force = make(true);
+	foreach(theta;[0.03,0.06,0.08,0.1,0.12]) foreach(level;0..2) 
+		assert(isClose(with_phase.waves(theta)[level], with_force.waves(theta)[level], 2e-3));
+	double[2] sum = 0;
+	enum double step = 2e-5; // up to 0.079, slightly below the rainbow
+	foreach(i;500..3950) foreach(j,e;[with_phase,with_force]) sum[j] += 2*PI*sin((i+0.5)*step)*step*e.classical((i+0.5)*step)[1];
+	double[2] expected = 0; // the same range of angles
+	foreach(i;0..100000) foreach(j;0..2) { 
+		double x = 7+1e-3*(i+0.5)*2.4, t = fabs(2*asin((2*par.eta/x + j*slope(x))/(2*par.k)));
+		if (t > 500*step && t < 3950*step) expected[j] += 2*PI*x*2.4e-3*0.01*exp(-2*x/15)*phase(x,false).transmission;
+	}
+	foreach(j;0..2) assert(isClose(sum[j], expected[j], 2e-3));
+	assert(with_force.classical(0.05)[1] > with_phase.classical(0.05)[1]); // more than one impact parameter
 }
 unittest { // laboratory system, also for a projectile that is heavier than the target
 	foreach(relativistic;[false,true]) foreach(A;[[40,208],[208,40]]) {

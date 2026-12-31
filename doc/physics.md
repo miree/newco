@@ -83,6 +83,9 @@ The field only "is wrong" about changes of the velocity that happened in the mea
 For the program, this means that it has to remember the complete path of both nuclei. In each step it 
 searches the point in the history of the partner from which light arrives just now. 
 
+**The nuclear force** is not included by default. With the option `--nuclear-force`, nuclei that touch each other are pulled together as well. This is only important for the 
+closest collisions, see section 6.
+
 **The option `--mode`** selects the model: `classical` (Coulomb force only), `magnetic` (with the magnetic force between the moving charges, but 
 without retardation), `relativistic` (everything described here), `straightline`.
 
@@ -113,6 +116,13 @@ $$ \vec E = \frac{q(\vec n-\vec\beta)}{\gamma^2(1-\vec n\cdot\vec\beta)^3R^2} + 
 The first term is the field of a charge with constant velocity. The second one is the radiation of an accelerated charge. The retarded time is the solution of
 
 $$ c(t-t_\mathrm{ret}) = \left| \vec r(t) - \vec r_\mathrm{partner}(t_\mathrm{ret}) \right| $$
+
+*Nuclear force.* With `--nuclear-force` the attraction $V(r)$, the real part of the optical potential, adds a force to the electromagnetic one:
+
+$$ \frac{d\vec p_1}{dt} = -\frac{d\vec p_2}{dt} = -\frac{dV}{dr}\ \frac{\vec r_1-\vec r_2}{r} , \qquad \frac{d\vec v}{dt} = \frac{1}{m\gamma}\left( \vec F - \vec\beta(\vec\beta\cdot\vec F) \right) $$
+
+There is no retardation here. The nuclear force acts between the surfaces that touch each other, so there is no long way to travel. Taking the retarded position of the center would be wrong. 
+But "the distance at the same time" depends on the observer. The potential is defined in the center of mass system, so this is where the force is calculated.
 
 Newco stores position, velocity and acceleration of each step and interpolates with polynomials of fifth order. The search 
 starts at the previous result, and the exact time is found with Newton's method. The step size is limited, such that the retarded 
@@ -489,6 +499,11 @@ The distance of the stripes tells where the waves come from. The main part at 0.
 a measurement at small angles is still a safe way to get the electromagnetic excitation alone, and the simple relation between angle and distance can be used to calculate it. Only if the range of angles ends close to the edge, and 
 the angular resolution is very good, the particle picture isn't good enough. If all angles up to 1.4° are accepted in the example, waves give 3% more than particles with absorption alone, and 11% more with the attraction.
 
+**Attraction on the trajectory.** Waves always feel the attraction. For particles there is a choice: by default they move as if there was only the electric force, with `--nuclear-force` the attraction bends the 
+trajectories. This doesn't always make the particle picture better. In the example, for all angles up to 1.2° particles and waves agree within 6% with and without the force. But up to 1.4°, close to the largest possible angle, particles with 
+the force give 513 mb and waves 460 mb: the particles all stay below the largest angle, but the waves spread out beyond it. For the waves it doesn't matter how the attraction is included, the cross sections below 1.6° change by less than 3%. 
+At low energy the attraction changes the trajectory more: <sup>86</sup>Kr with 8 MeV/u on <sup>208</sup>Pb at b = 8.7 fm is deflected by 51° instead of 53°, with a potential measured at 43 MeV/u.
+
 **What is uncertain.** The real part of the nuclear potential, i.e. the attraction, is not well known, and the stripes at small angles are very sensitive to it: at 0.5° they are ±15% in the picture, ±3% with half of the depth, and less than 1% without 
 the real part. In addition, they come from a zone where the nuclei already overlap, and where the calculation of the nuclear excitation is only a rough approximation. The position of the stripes is more reliable than their strength.
 Without any real part, the cross section of the example would be 7% *larger* than without nuclear excitation, instead of 2% smaller.
@@ -537,7 +552,8 @@ The black bars in the figure show where this phase has changed by 1/2 (about 30�
 $$ \Delta b = \frac{b_0}{\sqrt{2\eta}} = \sqrt{\frac{\lambda\ b_0}{2\pi\ \theta}} $$
 
 so classical trajectories need a large $\eta$. This is the usual condition for the semiclassical method. It is $\eta = 40$ in the example, and 225 at 4 MeV/u. But even if it is fulfilled, $a(b)$ and the absorption must not change much inside of this zone, and 
-$d\chi/db = q$ must have only one solution. The largest angle in the figure, where two solutions merge, is called *Coulomb rainbow*. Newco adds a small correction to the Coulomb phase, such that $\hbar\ d\chi/db$ is exactly the momentum transfer of the simulated trajectory. All of this is only 
+$d\chi/db = q$ must have only one solution. The largest angle in the figure, where two solutions merge, is called *Coulomb rainbow*. Newco adds a small correction to the Coulomb phase, such that $\hbar\ d\chi/db$ is exactly the momentum transfer of the simulated trajectory. 
+With `--nuclear-force` this momentum transfer already contains the attraction, and the real part of $U$ is left out of the integral in $\chi$. In first order, both are the same. All of this is only 
 valid for small angles.
 
 
@@ -618,13 +634,14 @@ with $B$ in units of fm<sup>2λ</sup>. The lifetime is $\hbar$ divided by the su
 | nuclear reactions | independent calculation (Python), and measured <sup>12</sup>C+<sup>12</sup>C cross sections | same as the independent calculation, 4 to 8% above the data |
 | nuclear excitation, straight line | exact result for a rotor whose levels have no energy, each substate, up to spin 6 | amplitudes agree within 10<sup>-5</sup> |
 | differential cross section with nuclear excitation | independent calculation (Python), weak excitation on a straight line | agrees within 0.1% |
+| nuclear force, `--mode classical`, and `relativistic` with a very heavy target | scattering angle from conservation of energy and angular momentum, b = 8 to 13 fm | agrees within 10<sup>-4</sup> |
 | energy loss in the target | NIST table for protons, 50 to 300 MeV | within 2.5%. Not tested for heavy ions |
 
 Many more tests are built in (`make test`).
 
 **What is not included**
 
-* *Nuclear force on the trajectory.* The attraction doesn't change the trajectory. It is only included in the phase of the waves (`--distribution`), but not in the angles used for `--theta`.
+* *Nuclear force on the trajectory.* It is only included with `--nuclear-force`. By default, the attraction changes the phase of the waves (`--distribution`), but not the angles used for `--theta`.
 * *Large deformation.* Nuclear excitation is calculated in first order of the deformation length. This is a rough approximation if it is larger than the thickness of the surface.
 * *Energy loss due to the excitation, and due to radiation.* The trajectory doesn't know about the excitation.
 * *Size of the partner.* It is treated as a point charge. This is correct as long as the nuclei don't overlap.

@@ -53,6 +53,7 @@ struct Settings
 	ExcitationSettings excitation;
 	OpticalPotential potential;  // null if there is none
 	bool       nuclear = false;  // nuclear excitation by this potential
+	bool       nuclear_force = false; // the real part of this potential acts on the trajectories
 	string     distribution_file; // write differential cross sections into this file
 	double     distribution_min, distribution_max; // [rad], nan for the default
 	int        distribution_points = 200;
@@ -141,12 +142,22 @@ void write_trajectory(File f, CollisionDynamics dyn) {
 	}
 }
 
+/+ Calculate the trajectories, with the nuclear force if there is one. In the relativistic mode this is only possible in the center of mass 
+ + system. The other modes keep their system, because the approximations of the magnetic mode depend on it.
+ +/
+CollisionDynamics simulate_collision(TrajectoryParameters tps, string mode, const Settings settings) {
+	if (settings.nuclear_force && mode == "relativistic") tps.frame = ReferenceFrame.cm;
+	auto dyn = create_dynamics(mode, tps);
+	if (settings.nuclear_force) add_nuclear_force(dyn, settings.potential);
+	return simulate(dyn, settings.accuracy, settings.timeframe);
+}
+
 /+ driver of the simulation:
  + select physics class based on mode, calculate trajectories and (if there are any levels) the excitation.
  + The excitation is set to zero if the transmission is smaller than min_transmission.
  +/ 
 Collision collide(TrajectoryParameters tps, string mode, const Settings settings, string trajectory_file = null, double min_transmission = 0) {
-	auto dyn = simulate(mode, tps, settings.accuracy, settings.timeframe);
+	auto dyn = simulate_collision(tps, mode, settings);
 	Collision result;
 	result.trajectory = dyn.summary;
 	if (trajectory_file.length) write_trajectory(trajectory_file == "-" ? stdout : File(trajectory_file, "w+"), dyn);
@@ -155,6 +166,8 @@ Collision collide(TrajectoryParameters tps, string mode, const Settings settings
 		potential           = settings.potential.local(dyn);
 		result.phase        = nuclear_phase(dyn, potential);
 		result.transmission = result.phase.transmission;
+		// The momentum transfer contains the attraction. For straight lines, it is taken from the relativistic trajectories
+		if (settings.nuclear_force) result.phase.real_part = 0;
 	}
 	if (settings.nucleus.levels.length && result.transmission < min_transmission) { // the excitation doesn't matter
 		result.excitation.level_probability = new double[settings.nucleus.levels.length];
@@ -303,7 +316,7 @@ class Scan
 		if (theta_relativistic.length) return theta_relativistic;
 		theta_relativistic = new double[points.length];
 		foreach(i, ref t; taskPool.parallel(theta_relativistic, 1)) 
-			t = angle(simulate("relativistic", points[i], settings.accuracy, settings.timeframe).summary);
+			t = angle(simulate_collision(points[i], "relativistic", settings).summary);
 		return theta_relativistic;
 	}
 	/// same, always in the center of mass system
@@ -312,7 +325,7 @@ class Scan
 		if (theta_cm_relativistic.length) return theta_cm_relativistic;
 		theta_cm_relativistic = new double[points.length];
 		foreach(i, ref t; taskPool.parallel(theta_cm_relativistic, 1)) 
-			t = simulate("relativistic", points[i], settings.accuracy, settings.timeframe).summary.theta_cm;
+			t = simulate_collision(points[i], "relativistic", settings).summary.theta_cm;
 		return theta_cm_relativistic;
 	}
 	/// There is no scattering angle in a straight line, so use those of the relativistic mode.
@@ -606,7 +619,7 @@ int main(string[] args) {
 		string[] levels, matrix_elements, absorption_terms, real_terms, deformation_lengths, densities, conversions;
 		string distribution_range;
 		string theta_range, gamma_angles, theta_frame = "lab";
-		bool   compare, no_recoil, no_multiple_scattering;
+		bool   compare, no_recoil, no_multiple_scattering, frame_given;
 		double E, Emax, bmax, thickness, exit_energy, resolution = 0;
 		int    steps = 50;
 		bool   gdr;
@@ -627,7 +640,11 @@ int main(string[] args) {
 				"v|beta", "projectile velocity v/c",     &beta,
 				"E|energy", "projectile kinetic energy [MeV/u] (instead of --beta)", &E,
 				"b|ipar", "projectile impact parameter [fm]", &b,
-				"frame", "simulate in this reference frame: lab|cm", &frame,
+				"frame", "simulate in this reference frame: lab|cm (default: lab, or cm in relativistic mode with --nuclear-force)", (string option, string value) { 
+					if (!["lab","cm"].canFind(value)) throw new Exception("frame has to be lab or cm, not " ~ value);
+					frame = value.to!ReferenceFrame; 
+					frame_given = true; 
+				},
 				"no-recoil", "straightline mode: don't correct the impact parameter for the Coulomb deflection", &no_recoil,
 				"level", "add a level energy[MeV]:spin[parity], e.g. 0.6166:2+  First one is the initial state", &levels,
 				"me", "add a reduced matrix element from:to:multipolarity:value, e.g. 0:1:E2:61.8  Units are e*fm^L (EL) and muN*fm^(L-1) (ML)", &matrix_elements,
@@ -639,6 +656,7 @@ int main(string[] args) {
 				"absorption", "imaginary part W(r) [MeV] of an optical potential U=V-iW: ws:W0:R:a (Woods-Saxon), wsd:W0:R:a (surface, i.e. derivative), file:NAME (columns r W), or trhorho (from densities and nucleon-nucleon cross sections). Can be used more than once, terms are added", &absorption_terms,
 				"real", "real part of the optical potential, a positive number means attraction: ws:V0:R:a, wsd:V0:R:a, file:NAME (same as for --absorption), ratio:X (X times the imaginary part), or trhorho (real part of the t-rho-rho potential)", &real_terms,
 				"nuclear", "nuclear excitation by the optical potential. The surface of the excited nucleus is deformed according to the electric matrix elements (except E1)", &settings.nuclear,
+				"nuclear-force", "the real part of the optical potential acts on the trajectories. Without this option it only changes the phase of the waves in --distribution", &settings.nuclear_force,
 				"deformation-length", "with --nuclear: reduced matrix element from:to:multipolarity:value of the deformation length [fm], e.g. 0:1:E2:1.4, replaces the value derived from the electric matrix element", &deformation_lengths,
 				"density", "density for --absorption trhorho, given as nucleus:shape. Nucleus is projectile|target, with -p or -n appended for protons or neutrons only. Shape of the point nucleon density is fermi:R:a, ho:RMS (2 to 8 protons/neutrons), gauss:RMS, or file:NAME (columns r rho)", &densities,
 				"substates", "print also the population of the magnetic substates (z-axis in beam direction)", &settings.substates,
@@ -720,6 +738,11 @@ int main(string[] args) {
 		}
 		if (settings.nuclear && !settings.potential) throw new Exception("--nuclear needs --absorption and usually --real");
 		if (settings.nuclear && !settings.nucleus.matrix_elements.length) throw new Exception("--nuclear needs levels and matrix elements (they can be 0 if --deformation-length is used)");
+		if (settings.nuclear_force) {
+			if (!real_terms.length) throw new Exception("--nuclear-force needs --absorption and --real");
+			if (frame_given && traj_pars.frame == ReferenceFrame.lab && settings.modes.canFind("relativistic")) 
+				throw new Exception("--nuclear-force in relativistic mode is only possible with --frame cm (this is the default then)");
+		}
 		if (deformation_lengths.length && !settings.nuclear) throw new Exception("--deformation-length needs --nuclear");
 		if (densities.length && !absorption_terms.canFind("trhorho")) throw new Exception("--density needs --absorption trhorho");
 

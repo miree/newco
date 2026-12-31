@@ -91,7 +91,12 @@ The deformation length of each transition follows from the electric matrix eleme
 <delta> = 4 pi <E lambda>/(3 Z R^(lambda-1)), R = 1.2 A^(1/3) fm. `--deformation-length from:to:multipolarity:value` replaces this value. It is a reduced matrix element in fm with 
 the same conventions as `--me`, i.e. the usual deformation length beta*R if the spin of the level "from" is 0. 
 
-The potential is expanded to first order of the deformation, and the attraction doesn't change the trajectory. 
+The potential is expanded to first order of the deformation. 
+
+`--nuclear-force` (needs `--absorption` and `--real`, but not `--nuclear`): the attraction acts on the trajectories, too. Without this option it only changes the phase of the waves in 
+`--distribution`, which is the same in first order. With it, the angles of `--theta` and of the classical distribution contain the attraction. Several impact parameters can 
+then lead to the same angle, and their cross sections are added. The scattering angle has a maximum, where the classical distribution is infinite (rainbow). If the accepted angles end close to it,
+use the integral with interference instead. The relativistic mode is calculated in the center of mass system with this option.
 
 # Giant dipole resonance
 `--gdr` includes the coupling to the giant dipole resonance (GDR), where protons and neutrons oscillate against each other. It changes the excitation of 
@@ -165,16 +170,17 @@ The physics is explained from the ground up, with pictures, in [doc/physics.md](
 * The rest frame of the nucleus is accelerated and rotates (Thomas precession), both is taken into account.
 * **Excitation** (`excitation.d`): coupled equations for all magnetic substates, in proper time of the nucleus.
 
+* **Nuclear force** (`dynamics.d`, option `--nuclear-force`): F = -dV/dr as change of the momentum, opposite for both nuclei at the same time in the center of mass system, without retardation.
 * **Nuclear excitation** (`excitation.d`): another, non-hermitian term in the same equations, derivative of the optical potential times deformation length.
 * **Giant dipole resonance** (`giant_dipole.d`): a dipole oscillation coupled to each low-lying level, its energy depends on the direction relative to the deformed surface.
 * **Interference between impact parameters** (`eikonal.d`): Bessel transform of the amplitudes with Coulomb and nuclear phase.
 
-Not included: radiation reaction, influence of the real part of the nuclear potential on the trajectory, and influence of the excitation on the trajectory (energy loss).
+Not included: radiation reaction, and influence of the excitation on the trajectory (energy loss).
 If b/gamma is smaller than the nuclear radius, multi-step excitation is not reliable (there will be a warning).
 
 # Tests
 The unit tests compare with exact results: 
-Rutherford scattering, relativistic scattering in a fixed Coulomb field, the amplitudes of 
+Rutherford scattering, relativistic scattering in a fixed Coulomb field (also with a nuclear potential), the amplitudes of 
 Winther/Alder for E1-E3 and M1-M3 on a straight line, Lorentz invariance (lab and cm system give the same population of magnetic substates), 
 relativistic -> classical with deviation ~ beta^2 at low energy, relativistic -> Winther/Alder with deviation ~ 1/gamma at high energy, the analytic transmission on a straight line,
 nuclear excitation of a rotor with degenerate levels (exact, all orders), and analytic diffraction patterns.

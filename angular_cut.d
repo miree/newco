@@ -65,6 +65,17 @@ struct AngularCut
 	}
 }
 
+/+ Remove jumps of 2*pi in a list of angles, starting from the last one. An attractive nuclear force can turn the projectile
+ + around the target, so the angle gets negative. In principle it can grow without limit.
+ +/
+double[] unwrap(const double[] theta) {
+	auto result = theta.dup;
+	foreach_reverse(i;1..result.length) result[i-1] = result[i]+remainder(result[i-1]-result[i], 2*PI);
+	return result;
+}
+/// angle between 0 and pi that is measured, independent of the side on which the projectile passes the target
+double fold(double theta) { return fabs(remainder(theta, 2*PI)); }
+
 struct CutResult
 {
 	double integral = 0;         // int 2*pi*b*P db over all b with an accepted angle
@@ -73,8 +84,9 @@ struct CutResult
 }
 
 /+ Integral of 2*pi*b*P over all impact parameters with an angle theta(b) inside of the cut. theta(b) doesn't need to be 
- + monotonic, because a heavy projectile on a light target has a maximum laboratory angle.
- + b has to be spaced logarithmically. P and log(theta) are interpolated with cubic splines in log(b).
+ + monotonic, because a heavy projectile on a light target has a maximum laboratory angle, and because of the nuclear 
+ + force. Negative angles are possible, too. b has to be spaced logarithmically. P and b*theta (almost constant for large b) are interpolated 
+ + with cubic splines in log(b).
  +/
 CutResult integrate_with_cut(const double[] b, const double[] P, const double[] theta, AngularCut cut) {
 	import gsl_import;
@@ -82,35 +94,38 @@ CutResult integrate_with_cut(const double[] b, const double[] P, const double[] 
 	assert(b.length >= 6 && b.length == P.length && b.length == theta.length);
 	size_t n = b.length;
 	double[] x  = b.map!(b => log(b)).array;
-	double[] f  = new double[n], lt = new double[n];
+	double[] f  = new double[n], bt = new double[n], angle = unwrap(theta);
 	foreach(i;0..n) {
 		f[i]  = 2*PI*b[i]*b[i]*P[i];
-		lt[i] = log(fmax(theta[i], 1e-300));
+		bt[i] = b[i]*angle[i];
 	}
 	gsl_spline *sf = gsl_spline_alloc(gsl_interp_cspline, n), st = gsl_spline_alloc(gsl_interp_cspline, n);
 	scope(exit) { gsl_spline_free(sf); gsl_spline_free(st); }
 	gsl_spline_init(sf, x.ptr, f.ptr,  n);
-	gsl_spline_init(st, x.ptr, lt.ptr, n);
+	gsl_spline_init(st, x.ptr, bt.ptr, n);
+	double angle_at(double x) { return gsl_spline_eval(st, x, null)*exp(-x); }
 
-	double lmin = log(fmax(cut.min, 1e-300)), lmax = log(cut.max);
 	CutResult result;
-	enum int fine = 50; // subdivisions, log(theta) is linear inside of them
+	enum int fine = 50; // subdivisions, theta is linear inside of them
 	foreach(i;0..n-1) foreach(k;0..fine) {
 		double x1 = x[i]+(x[i+1]-x[i])*k/fine, x2 = k == fine-1 ? x[i+1] : x[i]+(x[i+1]-x[i])*(k+1)/fine;
-		double t1 = gsl_spline_eval(st, x1, null), t2 = gsl_spline_eval(st, x2, null);
-		// accepted part of this interval as fractions s1..s2
-		double s1 = 0, s2 = 1;
-		if (t1 == t2) { if (t1 < lmin || t1 > lmax) continue; }
-		else {
-			double sa = (lmin-t1)/(t2-t1), sb = (lmax-t1)/(t2-t1);
-			s1 = fmax(0, fmin(sa,sb));
-			s2 = fmin(1, fmax(sa,sb));
-			if (s2 <= s1) continue;
+		double t1 = angle_at(x1), t2 = angle_at(x2);
+		foreach(turn;-1..2) foreach(side;[1,-1]) {
+			double ta = 2*PI*turn+side*cut.min, tb = 2*PI*turn+side*cut.max; // these angles are inside of the cut
+			// accepted part of this interval as fractions s1..s2
+			double s1 = 0, s2 = 1;
+			if (t1 == t2) { if (t1 < fmin(ta,tb) || t1 > fmax(ta,tb)) continue; }
+			else {
+				double sa = (ta-t1)/(t2-t1), sb = (tb-t1)/(t2-t1);
+				s1 = fmax(0, fmin(sa,sb));
+				s2 = fmin(1, fmax(sa,sb));
+				if (s2 <= s1) continue;
+			}
+			double xa = x1+s1*(x2-x1), xb = fmin(x1+s2*(x2-x1), x[$-1]);
+			if (cut.resolution == 0) result.integral += gsl_spline_eval_integ(sf, xa, xb, null);
+			result.b_min = isNaN(result.b_min) ? exp(xa) : fmin(result.b_min, exp(xa));
+			result.b_max = isNaN(result.b_max) ? exp(xb) : fmax(result.b_max, exp(xb));
 		}
-		double xa = x1+s1*(x2-x1), xb = fmin(x1+s2*(x2-x1), x[$-1]);
-		if (cut.resolution == 0) result.integral += gsl_spline_eval_integ(sf, xa, xb, null);
-		if (isNaN(result.b_min)) result.b_min = exp(xa);
-		result.b_max = exp(xb);
 	}
 	if (cut.resolution > 0) {
 		// Simpson rule, the acceptance is a smooth function here
@@ -118,12 +133,12 @@ CutResult integrate_with_cut(const double[] b, const double[] P, const double[] 
 		foreach(i;0..n-1) foreach(k;0..sub+1) {
 			double t = fmin(x[i]+(x[i+1]-x[i])*k/sub, x[$-1]);
 			result.integral += (x[i+1]-x[i])/sub/3 * (k == 0 || k == sub ? 1 : k%2 ? 4 : 2) 
-				* gsl_spline_eval(sf, t, null) * cut.acceptance(exp(gsl_spline_eval(st, t, null)));
+				* gsl_spline_eval(sf, t, null) * cut.acceptance(fold(angle_at(t)));
 		}
 	}
 	// the integrand at the ends of the scan has to be small, unless these angles are not accepted
 	double limit = 1e-3*result.integral;
-	foreach(i;[size_t(0),n-1]) if (f[i]*cut.acceptance(theta[i]) > limit) result.truncated = true;
+	foreach(i;[size_t(0),n-1]) if (f[i]*cut.acceptance(fold(theta[i])) > limit) result.truncated = true;
 	return result;
 }
 
@@ -159,6 +174,21 @@ unittest { // angle with a maximum: two separate ranges of b
 	auto theta = b.map!(b => 2*b/(1+b*b)).array; // is 0.8 at b=0.5 and b=2, 0.6 at b=1/3 and b=3
 	auto r = integrate_with_cut(b, b.map!(b => 1.0).array, theta, AngularCut(0.6,0.8));
 	assert(isClose(r.integral, PI*(0.25-1.0/9+9-4), 1e-3) && isClose(r.b_min, 1.0/3, 1e-4) && isClose(r.b_max, 3, 1e-4));
+}
+unittest { // angle with a change of sign and a maximum, like with an attractive nuclear force
+	import std.array;
+	auto b = logarithmic(1, 100, 120), one = b.map!(b => 1.0).array;
+	double angle(double b) { return 0.3*(1/b-10/(b*b)); } // zero at b=10, maximum 0.0075 at b=20
+	auto theta = b.map!angle.array;
+	// 0.3*(1/b-10/b^2) = t for b = (0.3 +- sqrt(0.09-12*t))/(2*t)
+	double root(double t, int sign) { return (0.3+sign*sqrt(0.09-12*t))/(2*t); }
+	double b1 = root(-0.005,-1), b2 = root(0.005,-1), b3 = root(0.005,1);
+	assert(isClose(integrate_with_cut(b, one, theta, AngularCut(0,0.005)).integral, PI*(b2^^2-b1^^2+100^^2-b3^^2), 1e-4));
+	auto P = b.map!(b => exp(-b/20)).array;
+	assert(isClose(integrate_with_cut(b, P, theta, AngularCut()).integral, integrate_with_cut(b, P, b.map!(b => 0.3/b).array, AngularCut()).integral, 1e-10));
+	// a full turn doesn't matter
+	auto wrapped = theta.map!(t => double(remainder(20*t,2*PI))).array;
+	assert(isClose(unwrap(wrapped)[30], 20*theta[30], 1e-10) && isClose(fold(20*theta[30]), fabs(wrapped[30]), 1e-10));
 }
 unittest {
 	import std.exception;
