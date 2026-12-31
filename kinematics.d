@@ -68,12 +68,20 @@ void get_AZ(string isotope, out int A, out int Z) {
 	if (!elements.canFind(element)) throw new Exception("unknown element in " ~ isotope);
 	A = massnumber.to!int;
 	Z = cast(int)elements.countUntil(element) + 1; // hydrogen is at index 0
+	if (A < Z) {
+		string message = "mass number is smaller than charge number in " ~ isotope;
+		if (A == 1 && element == "N") message ~= ". This was read as nitrogen, a neutron is not possible as projectile or target";
+		throw new Exception(message);
+	}
 }
 unittest {
 	int A, Z;
 	get_AZ("208Pb", A, Z); assert(A == 208 && Z == 82);
 	get_AZ("Au-197",A, Z); assert(A == 197 && Z == 79);
 	get_AZ("1h",    A, Z); assert(A == 1   && Z == 1);
+	get_AZ("14n",   A, Z); assert(A == 14  && Z == 7);
+	import std.exception;
+	foreach(name;["1n","n-1","20Pb","5Xy","Pb"]) assertThrown(get_AZ(name, A, Z));
 }
 
 ///   beta = v/c

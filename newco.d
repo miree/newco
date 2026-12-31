@@ -702,6 +702,8 @@ int main(string[] args) {
 			if (Zt <= 0)      error_msg ~= "  target charge number not defined\n";
 			if (Ap <= 0)      error_msg ~= "  projectile mass number not defined\n";
 			if (Zp <= 0)      error_msg ~= "  projectile charge number not defined\n";
+			if (At > 0 && At < Zt) error_msg ~= "  target mass number is smaller than its charge number\n";
+			if (Ap > 0 && Ap < Zp) error_msg ~= "  projectile mass number is smaller than its charge number\n";
 			if (isNaN(beta))  error_msg ~= "  projectile velocity or energy not defined\n";
 			else if (beta <= 0 || beta >= 1) error_msg ~= "  projectile velocity has to be between 0 and 1\n";
 			if (isNaN(b))     error_msg ~= "  projectile impact parameter not defined\n";
