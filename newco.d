@@ -757,6 +757,8 @@ int main(string[] args) {
 		settings.cut.cm = theta_frame == "cm";
 		if (settings.distribution_file.length) {
 			if (isNaN(bmax) || levels.length < 2 || !settings.potential) throw new Exception("--distribution needs a scan of the impact parameter (--bmax), at least two levels, and --absorption");
+			if (real_terms.length && !settings.nuclear_force)
+				stderr.writeln("Warning: --distribution with --real, but without --nuclear-force: cross sections can be up to 30% too low behind the grazing angle, and more in the minima of the diffraction pattern");
 			if (distribution_range.length) {
 				auto parts = distribution_range.split(':');
 				if (parts.length < 2 || parts.length > 3) throw new Exception("--distribution-range has to be given as min:max or min:max:points");

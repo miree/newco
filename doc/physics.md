@@ -502,6 +502,8 @@ the angular resolution is very good, the particle picture isn't good enough. If 
 **Attraction on the trajectory.** Waves always feel the attraction. For particles there is a choice: by default they move as if there was only the electric force, with `--nuclear-force` the attraction bends the 
 trajectories. This doesn't always make the particle picture better. In the example, for all angles up to 1.2° particles and waves agree within 6% with and without the force. But up to 1.4°, close to the largest possible angle, particles with 
 the force give 513 mb and waves 460 mb: the particles all stay below the largest angle, but the waves spread out beyond it. For the waves it doesn't matter how the attraction is included, the cross sections below 1.6° change by less than 3%. 
+At larger angles it does matter. There only the few waves are left that came close to the nucleus, and their paths are bent most. With the force the waves agree much better with a full quantum mechanical calculation. So for 
+angular distributions behind the grazing angle, `--nuclear-force` is the better choice.
 At low energy the attraction changes the trajectory more: <sup>86</sup>Kr with 8 MeV/u on <sup>208</sup>Pb at b = 8.7 fm is deflected by 51° instead of 53°, with a potential measured at 43 MeV/u.
 
 **What is uncertain.** The real part of the nuclear potential, i.e. the attraction, is not well known, and the stripes at small angles are very sensitive to it: at 0.5° they are ±15% in the picture, ±3% with half of the depth, and less than 1% without 

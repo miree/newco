@@ -129,6 +129,10 @@ If there is an angular resolution (`--theta-resolution`, `--thickness`), the sme
 This is only valid for small scattering angles. The scan has to begin at small b, where everything is absorbed, 
 needs steps of less than 0.5 fm where the absorption starts, and must include the large impact parameters that belong to the smallest angle. There are warnings if this is not fulfilled.
 
+**Use `--nuclear-force` if there is a real part of the optical potential (`--real`).** Without it the attraction is only included along trajectories that don't feel it. This is good up to the grazing angle, 
+but not behind it. For elastic scattering of 16O on 208Pb, 90Zr and 40Ca at 94 MeV/u, and the same potential, newco with `--nuclear-force` agrees mostly within 5% with a quantum mechanical calculation (FRESCO), 
+and within 0.5% in the angles. Without the option the cross sections are up to 30% too low behind the grazing angle, and more in the minima of the diffraction pattern. There is a warning in this case.
+
 # Angular cuts
 `--theta min:max` (in degree, together with `--bmax`) prints cross sections for a limited range of scattering angles of the projectile,
 in the laboratory system or with `--theta-frame cm` in the center of mass system. All azimuthal angles are included. The impact 
