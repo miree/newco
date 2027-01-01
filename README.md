@@ -95,6 +95,11 @@ the same conventions as `--me`, i.e. the usual deformation length beta*R if the 
 
 The potential is expanded to first order of the deformation. 
 
+**Don't trust the nuclear excitation of 3- and higher states with a deformation length from the electric matrix element.** The derivative of the optical potential is a good approximation for 2+ states, but it
+overestimates the nuclear excitation more and more with increasing multipolarity (Beene, Horen, Satchler, Phys. Lett. B 344, 67 (1995)). For 17O on 208Pb, 120Sn, 90Zr and 60Ni at 84 MeV/u the measured 2+ states agree 
+with newco within 13% (90Zr: 25%), but the cross sections of the 3- states are only 0.3 to 0.9 times the calculated ones. Other programs with a deformed potential (FRESCO, ECIS) give the same. Use a value of `--deformation-length` that was 
+fitted to data of inelastic scattering for these states.
+
 `--nuclear-force` (needs `--absorption` and `--real`, but not `--nuclear`): the attraction acts on the trajectories, too. Without this option it only changes the phase of the waves in 
 `--distribution`, which is the same in first order. With it, the angles of `--theta` and of the classical distribution contain the attraction. Several impact parameters can 
 then lead to the same angle, and their cross sections are added. The scattering angle has a maximum, where the classical distribution is infinite (rainbow). If the accepted angles end close to it,
