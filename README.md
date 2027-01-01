@@ -136,7 +136,7 @@ parameters of the scan have to cover these angles, otherwise there is a warning.
 `straightline` and Winther/Alder use the relation between b and angle from the relativistic trajectories. 
 
 `--theta-resolution` is the sigma [degree], projected on a plane, of the measured angle: detector resolution and beam divergence. With 
-`--thickness`, multiple scattering in the target (Highland formula, only the Gaussian part) is added to this, if there 
+`--thickness`, multiple scattering in the target (angular straggling; formula of Lynch and Dahl, only the Gaussian part) is added to this, if there 
 is no `--no-multiple-scattering`. This is only possible for laboratory angles.
 
 # Gamma rays

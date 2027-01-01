@@ -129,20 +129,32 @@ struct ThickTarget
 		return length*1e13/(beta_from_energy((energy(thickness/2)+E_out)/2)*NatureConstants.c)*1e-9;
 	}
 	/+ Width (sigma) of the angular distribution [rad], projected on a plane, by multiple scattering in the whole target. The scattering before and 
-	 + after the reaction both change the measured angle. Highland formula of the PDG
+	 + after the reaction both change the measured angle.
 	 +/
 	double multiple_scattering() const {
-		double E = energy(thickness/2), beta = beta_from_energy(E);
-		double pv = gamma(beta)*beta*beta*Ap*NatureConstants.u; // [MeV]
-		double X0 = 716.4*At/(Zt*(Zt+1.0)*log(287/sqrt(double(Zt))))*1e3; // radiation length [mg/cm^2]
-		double x  = thickness/X0;
-		return 13.6/pv*Zp*sqrt(x)*(1+0.038*log(x*Zp*Zp/(beta*beta)));
+		return .multiple_scattering(Zp, Ap, energy(thickness/2), Zt, At, thickness);
 	}
 	/// Average over the depth by Gauss-Legendre integration with 3 points: energies and weights
 	double[2][] slices() const {
 		double d = sqrt(0.6);
 		return [[energy(thickness*(1-d)/2), 5.0/18], [energy(thickness/2), 8.0/18], [energy(thickness*(1+d)/2), 5.0/18]];
 	}
+}
+
+/+ Multiple scattering (angular straggling): sigma [rad] of the scattering angle, projected on a plane, behind a target with a given thickness [mg/cm^2].
+ + The projectile is deflected by the Coulomb field of many nuclei in the target. Only the Gaussian part, i.e. without the tails of single scattering 
+ + by larger angles. G. R. Lynch and O. I. Dahl, Nucl. Instrum. Methods B 58, 6 (1991).
+ + The often used Highland formula is a fit for light particles. For heavy ions it is up to 30% too large, because it doesn't contain that the number of 
+ + collisions is limited if zZ/(137 beta) is larger than 1.
+ +/
+double multiple_scattering(double Zp, double Ap, double E, double Zt, double At, double thickness) {
+	double beta = beta_from_energy(E), p = gamma(beta)*beta*Ap*NatureConstants.u; // [MeV/c]
+	double eta   = Zp*Zt*NatureConstants.ahc/NatureConstants.hc/beta;
+	double chi_c = 0.157*Zt*(Zt+1)*thickness*1e-3/At*(Zp/(p*beta))^^2;      // square of the characteristic angle
+	double chi_a = 2.007e-5*Zt^^(2.0/3)*(1+3.34*eta*eta)/(p*p);             // square of the screening angle
+	enum double F = 0.98;                                                   // part of the distribution that is described by the Gaussian
+	double v = 0.5*chi_c/chi_a/(1-F);
+	return sqrt(chi_c/(1+F*F)*((1+v)/v*log1p(v)-1));
 }
 
 unittest { // comparison with NIST PSTAR (protons, electronic stopping power in MeV cm^2/g). MeV/u is slightly different from MeV
@@ -169,4 +181,10 @@ unittest {
 	import std.exception;
 	assertThrown(ThickTarget(80,36,197,79, 1e4, 156).E_out);
 	assertThrown(ThickTarget(80,36,197,79, 400, 156, 160));
+}
+unittest { // multiple scattering: Gaussian fit to the central 98% of the numerically calculated distribution (sum over any number of collisions)
+	static struct Reference { double Zp, Ap, E, Zt, At, thickness, sigma; }
+	foreach(r;[Reference(1,1,150,4,9,1000,0.305), Reference(1,1,150,82,208,1000,1.118), Reference(6,12,100,6,12,500,0.219), Reference(18,40,90,13,27,300,0.223),
+		Reference(30,70,45,82,208,200,0.634), Reference(36,80,156,79,197,380,0.286), Reference(52,136,139,79,197,950,0.448), Reference(92,238,500,82,208,1000,0.147)])
+		assert(isClose(multiple_scattering(r.Zp, r.Ap, r.E, r.Zt, r.At, r.thickness)*180/PI, r.sigma, 1e-2));
 }
