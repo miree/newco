@@ -94,12 +94,16 @@ struct MultipoleExpansion
 	Multipolarity[] poles;
 	private Vec3[]             directions; // points on the unit sphere, in the axes of the simulation frame
 	private Complex!double[][] kernel;     // [pole index][(2*lambda+1)*point + lambda+mu] weight * Y*
-	enum relative_radius = 0.003; // radius of the sphere divided by the length scale of the field
+	private double             relative_radius; // radius of the sphere divided by the length scale of the field
 
 	this(Multipolarity[] poles) {
 		this.poles = poles;
 		int lmax = 1;
 		foreach(p;poles) if (p.lambda > lmax) lmax = p.lambda;
+		// The part of the field that belongs to lambda is proportional to r^(lambda-1). On a very small sphere it gets lost in the 
+		// rounding errors of the complete field (1e-16), and the integration of the amplitudes needs tiny steps. This radius keeps 
+		// the relative rounding error below 1e-10. The error from the finite radius is about r^2/(4*lambda+6) (retardation), less than 1e-4 up to lambda=5
+		relative_radius = lmax > 3 ? 10.0^^(-6.0/(lmax-1)) : 0.003;
 		// This is exact for spherical harmonics up to a degree of 2*lmax+3, so the contribution of 
 		// unwanted multipoles to S is suppressed at least by relative_radius^4
 		int n_theta = lmax+2, n_phi = 2*lmax+4;
@@ -158,5 +162,23 @@ unittest {
 	foreach(k,p;poles) foreach(mu;-p.lambda..p.lambda+1) {
 		auto expected = Ylm(p.lambda, mu, r[0]/R, r[1] < 0 ? PI : 0).conj * cast(double)(4*PI*79/(2*p.lambda+1)/R^^(p.lambda+1));
 		assert(abs(S[k][p.lambda+mu]-expected) < 1e-6*79/R^^(p.lambda+1));
+	}
+	/+ High multipolarities need a larger sphere. Otherwise rounding errors make S jump from one time to the next. 
+	 + S*R^(lambda+1) is almost constant within a very short time, apart from a smooth linear change
+	 +/
+	foreach(lambda;[4,5,6]) {
+		auto high = MultipoleExpansion([Multipolarity('E',lambda)]);
+		Complex!double[3] value;
+		foreach(i;0..3) {
+			double t = 0.1+1e-6*i;
+			auto f = dyn.rest_frame(0, t);
+			auto s = high.allocate();
+			high.calculate(dyn, 0, f, 0, s);
+			value[i] = s[0][2*lambda]*R^^(lambda+1)/79;
+			Vec q = dyn.worldlines[1].at(t).x - dyn.worldlines[0].at(t).x;
+			auto expected = Ylm(lambda, lambda, q[0]/q.length, q[1] < 0 ? PI : 0).conj * cast(double)(4*PI/(2*lambda+1)*(R/q.length)^^(lambda+1));
+			assert(abs(value[i]-expected) < 1e-4);
+		}
+		assert(abs(value[0]-2*value[1]+value[2]) < 1e-9);
 	}
 }
