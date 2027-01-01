@@ -57,6 +57,8 @@ mu_N fm^(L-1) for ML. All matrix elements are real, with `<to||M||from> = (-1)^(
 It can be given more than once, the terms are added. All probabilities are multiplied with the transmission 
 T = exp(-2/hbar int W(r(t)) dt), with r and t in the center of mass system. This is exact if W is the same for all levels. 
 With `--bmax`, the reaction cross section is printed, too. Start such a scan at small b, where T is zero.
+The points of this scan are closer where the nuclei touch: from about 20 to 100 fm they have roughly equal steps of the scattering angle, outside of this range the steps are
+logarithmic. Use `--steps 100` or more for differential cross sections. Without absorption the whole scan is logarithmic.
 
 `trhorho` works from 10 to 5000 MeV/u. It uses free nucleon-nucleon cross sections (Phys. Rev. C 81, 064603) with a finite range 
 (Phys. Rev. C 75, 044607). Pauli blocking, which reduces the absorption mainly below some 100 MeV/u, is not included. 

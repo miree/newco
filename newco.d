@@ -38,6 +38,7 @@ import giant_dipole;
 import absorption;
 import folding;
 import angular_cut;
+import impact_parameters;
 import decay;
 import stopping;
 import eikonal;
@@ -257,22 +258,26 @@ void report(TrajectoryParameters tps, const Settings settings) {
 	}
 }
 
-/+ Integral of 2*pi*b*P over the impact parameter. The points b have to be spaced logarithmically.
- + (trapezoidal rule in log(b) with 4th order end corrections)
+/+ Integral of 2*pi*b*P over the impact parameter. The points b can have any smooth spacing.
+ + (trapezoidal rule over the number of the point with 4th order end corrections)
  +/
 double integrate_cross_section(const double[] b, const double[] P) {
 	assert(b.length >= 6);
 	static immutable double[3] end_weights = [3.0/8, 7.0/6, 23.0/24];
-	double sum = 0, h = log(b[1]/b[0]);
+	double sum = 0;
+	auto   h   = log_steps(b);
 	foreach(i;0..b.length) {
 		size_t from_end = min(i, b.length-1-i);
-		sum += (from_end < 3 ? end_weights[from_end] : 1) * h * 2*PI*b[i]*b[i]*P[i];
+		sum += (from_end < 3 ? end_weights[from_end] : 1) * h[i] * 2*PI*b[i]*b[i]*P[i];
 	}
 	return sum;
 }
 unittest {
 	double[] b, P;
 	foreach(i;0..50) { b ~= 10*exp(0.1*i); P ~= b[$-1]^^-4; }
+	assert(isClose(integrate_cross_section(b,P), PI*(b[0]^^-2-b[$-1]^^-2), 1e-4));
+	b = absorption_spacing(10, 1000, 80);
+	P = b.map!(b => b^^-4).array;
 	assert(isClose(integrate_cross_section(b,P), PI*(b[0]^^-2-b[$-1]^^-2), 1e-4));
 }
 
@@ -598,12 +603,6 @@ void report_target(const Settings settings) {
 			settings.multiple_scattering ? "included in the angular resolution" : "not included");
 	}
 }
-/// logarithmic spacing 
-double[] logspace(double x1, double x2, int n) {
-	double[] result;
-	foreach(i;0..n) result ~= n == 1 ? x1 : x1*pow(x2/x1, double(i)/(n-1));
-	return result;
-}
 
 int main(string[] args) {
 	try {
@@ -802,7 +801,10 @@ int main(string[] args) {
 		if (!isNaN(Emax) || !isNaN(bmax)) {
 			TrajectoryParameters[] points;
 			double E1 = energy_from_beta(traj_pars.beta);
-			foreach(x; isNaN(bmax) ? logspace(E1, Emax, steps) : logspace(traj_pars.b, bmax, steps)) {
+			double[] scan_values = !isNaN(Emax)       ? logspace(E1, Emax, steps) 
+			                     : settings.potential ? absorption_spacing(traj_pars.b, bmax, steps) 
+			                     :                      logspace(traj_pars.b, bmax, steps);
+			foreach(x;scan_values) {
 				points ~= traj_pars;
 				if (isNaN(bmax)) points[$-1].beta = beta_from_energy(x);
 				else             points[$-1].b    = x;

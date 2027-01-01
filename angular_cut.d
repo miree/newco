@@ -85,7 +85,7 @@ struct CutResult
 
 /+ Integral of 2*pi*b*P over all impact parameters with an angle theta(b) inside of the cut. theta(b) doesn't need to be 
  + monotonic, because a heavy projectile on a light target has a maximum laboratory angle, and because of the nuclear 
- + force. Negative angles are possible, too. b has to be spaced logarithmically. P and b*theta (almost constant for large b) are interpolated 
+ + force. Negative angles are possible, too. b can have any smooth spacing. P and b*theta (almost constant for large b) are interpolated 
  + with cubic splines in log(b).
  +/
 CutResult integrate_with_cut(const double[] b, const double[] P, const double[] theta, AngularCut cut) {

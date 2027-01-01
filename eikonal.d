@@ -83,43 +83,46 @@ struct WaveParameters
 	}
 }
 
-/// cubic splines for many functions on the same, equidistant points
+/// cubic splines for many functions on the same points
 private struct Splines
 {
-	double     x0, h;
+	double[]   x;
 	double[][] y, y2; // values and second derivatives, [function][point]
 
-	this(double x0, double h) { this.x0 = x0; this.h = h; }
+	this(double[] x) { this.x = x; }
 	void add(double[] values) {
 		import gsl_import;
-		import std.array, std.range;
+		import std.array;
 		size_t n = values.length;
-		double[] x = iota(n).map!(i => x0+h*i).array;
+		assert(n == x.length);
 		auto spline = gsl_spline_alloc(gsl_interp_cspline, n);
 		scope(exit) gsl_spline_free(spline);
 		gsl_spline_init(spline, x.ptr, values.ptr, n);
 		y  ~= values;
 		y2 ~= x.map!(x => gsl_spline_eval_deriv2(spline, x, null)).array;
 	}
-	// i is the interval, A and B are the weights of its ends
-	private void locate(double x, out size_t i, out double A, out double B) const {
-		size_t n = y[0].length;
-		double s = fmax(0, fmin(n-1, (x-x0)/h));
-		i = min(cast(size_t)s, n-2);
-		B = s-i;
+	// i is the interval, h its length, A and B are the weights of its ends
+	private void locate(double at, out size_t i, out double h, out double A, out double B) const {
+		size_t end = x.length-1;
+		while (end-i > 1) {
+			size_t middle = (i+end)/2;
+			if (x[middle] <= at) i = middle; else end = middle;
+		}
+		h = x[i+1]-x[i];
+		B = fmax(0, fmin(1, (at-x[i])/h));
 		A = 1-B;
 	}
 	/// constant outside of the range
 	void eval(double x, double[] result) const {
-		size_t i; double A, B;
-		locate(x, i, A, B);
+		size_t i; double h, A, B;
+		locate(x, i, h, A, B);
 		double C = (A*A*A-A)*h*h/6, D = (B*B*B-B)*h*h/6;
 		foreach(f, ref r;result) r = A*y[f][i] + B*y[f][i+1] + C*y2[f][i] + D*y2[f][i+1];
 	}
 	/// derivative of a single function
 	double derivative(size_t f, double x) const {
-		size_t i; double A, B;
-		locate(x, i, A, B);
+		size_t i; double h, A, B;
+		locate(x, i, h, A, B);
 		return (y[f][i+1]-y[f][i])/h + h/6*(-(3*A*A-1)*y2[f][i] + (3*B*B-1)*y2[f][i+1]);
 	}
 }
@@ -140,7 +143,7 @@ class Eikonal
 		double[]       fine_x, fine_theta; // log(b) and angle, close enough to have at most one solution of theta(b)=theta in between
 	}
 
-	/+ b has to be spaced logarithmically, theta_cm are the scattering angles of the simulation (negative on the other side), twoI the spins of all 
+	/+ b can have any smooth spacing, theta_cm are the scattering angles of the simulation (negative on the other side), twoI the spins of all 
 	 + levels. amplitudes[i][initial substate][state] are the results of the coupled equations for b[i] without absorption, or null
 	 + if they don't matter because of the absorption. This is allowed only at small b.
 	 +/
@@ -152,7 +155,8 @@ class Eikonal
 		auto theta = unwrap(theta_cm);
 		this.par  = par;
 		this.b    = b.dup;
-		functions = Splines(log(b[0]), log(b[$-1]/b[0])/(n-1));
+		functions = Splines(iota_map(n, i => log(b[i])));
+		const x   = functions.x;
 		functions.add(iota_map(n, i => b[i]*theta[i])); // almost constant for large b
 		// ratio of real and imaginary phase is a much smoother function than the phases
 		auto la = new double[n], ratio = new double[n];
@@ -161,22 +165,24 @@ class Eikonal
 			la[i]    = relevant ? log(phase[i].imaginary_part) : -69;
 			ratio[i] = relevant ? phase[i].real_part/phase[i].imaginary_part : i > 0 ? ratio[i-1] : 0;
 		}
-		slope = phase[0].imaginary_part > 1e-30 ? fmin(0, (la[1]-la[0])/functions.h) : 0;
+		slope = phase[0].imaginary_part > 1e-30 ? fmin(0, (la[1]-la[0])/(x[1]-x[0])) : 0;
 		functions.add(la);
 		functions.add(ratio);
 
 		// y = b*(q-2*eta/b), with the momentum transfer q of the trajectory, goes to 0 like 1/b
-		auto y = Splines(functions.x0, functions.h);
+		auto y = Splines(functions.x);
 		y.add(iota_map(n, i => b[i]*2*par.k*sin(theta[i]/2) - 2*par.eta));
 		auto correction = new double[n];
 		correction[n-1] = -y.y[0][n-1];
-		double h = functions.h;
-		foreach_reverse(i;0..n-1) correction[i] = correction[i+1] - h/2*(y.y[0][i]+y.y[0][i+1]) + h^^3/24*(y.y2[0][i]+y.y2[0][i+1]);
+		foreach_reverse(i;0..n-1) {
+			double h = x[i+1]-x[i];
+			correction[i] = correction[i+1] - h/2*(y.y[0][i]+y.y[0][i+1]) + h^^3/24*(y.y2[0][i]+y.y2[0][i+1]);
+		}
 		functions.add(correction);
 
 		enum int fine = 8;
 		foreach(i;0..(n-1)*fine+1) {
-			fine_x     ~= i == (n-1)*fine ? log(b[n-1]) : functions.x0+h*i/fine;
+			fine_x     ~= i == (n-1)*fine ? x[n-1] : x[i/fine]+(x[i/fine+1]-x[i/fine])*(i%fine)/fine;
 			fine_theta ~= angle_at(fine_x[$-1]);
 		}
 
@@ -202,7 +208,7 @@ class Eikonal
 
 	/// logarithm of the imaginary phase, extrapolated to small b
 	private double log_imaginary(double x, const double[] f) const { 
-		return x < functions.x0 ? f[log_absorption]+slope*(x-functions.x0) : f[log_absorption]; 
+		return x < functions.x[0] ? f[log_absorption]+slope*(x-functions.x[0]) : f[log_absorption]; 
 	}
 
 	/// angles smaller than this need larger impact parameters
