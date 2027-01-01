@@ -607,7 +607,7 @@ void report_target(const Settings settings) {
 int main(string[] args) {
 	try {
 		import std.getopt;
-		import gsl_import;
+		import gsl_import : gsl_set_error_handler_off; // not everything, because C has a stderr, too
 		gsl_set_error_handler_off(); // errors are handled by looking at the return values
 
 		// read trajectory parameters from args
