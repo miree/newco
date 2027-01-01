@@ -41,7 +41,7 @@ import std.algorithm;
 import kinematics;
 import dynamics;
 import absorption : NuclearPhase;
-import angular_cut : unwrap;
+import angular_cut : AngularCut, unwrap;
 
 /// momentum and strength of the Coulomb interaction in the center of mass system
 struct WaveParameters
@@ -311,12 +311,74 @@ class Eikonal
 	private static Complex!double expi(double phi) { return complex(cos(phi),sin(phi)); }
 	/// smooth end, because a sharp one causes interference
 	private enum taper_start = 0.6;
-	private static double end_of_scan(double x) {
+	static double end_of_scan(double x) {
 		double s = (x-taper_start)/(1-taper_start);
 		if (s <= 0) return 1;
 		if (s >= 1) return 0;
 		return 1/(1+exp(1/(1-s)-1/s));
 	}
+}
+
+/// largest angle in the center of mass system [rad] for which the eikonal approximation is used in integrals
+enum double largest_eikonal_angle = 0.35;
+
+/+ Cross sections [fm^2] of all levels with interference between impact parameters, for the angles of the cut. This is an integral over 
+ + the angle in the center of mass system, because several of them can belong to one laboratory angle. It stops if nothing is left 
+ + beyond the grazing angle (center of mass), or at largest_eikonal_angle. stopped is true in the latter case, if there are more accepted angles.
+ +/
+double[] integrate_with_cut(const Eikonal e, const AngularCut cut, double grazing_angle, out bool stopped) {
+	import std.parallelism;
+	double measured(double theta) { return cut.cm ? theta : e.par.lab_angle(theta); }
+	// steps have to be smaller than the resolution and the period of the interference pattern
+	double step = PI/(e.par.k*20)/6;
+	if (cut.resolution > 0) step = fmin(step, cut.resolution/4*1e-3/measured(1e-3));
+	size_t n = cast(size_t)(largest_eikonal_angle/step), first = 0;
+	while (first < n && measured((first+1)*step) < cut.min-8*cut.resolution) ++first;
+
+	double[] sum, last;
+	double   last_angle;
+	auto     block = new double[][97]; // the first one is the last one of the previous block
+	for (size_t start = first; start < n; start += block.length-1) {
+		foreach(i, ref y;taskPool.parallel(block, 1)) {
+			double theta = (start+i)*step;
+			if (i == 0 && last.length) { y = last; continue; }
+			y = e.waves(theta > 0 ? theta : step);
+			y[] *= 2*PI*sin(theta);
+		}
+		if (sum.length == 0) { sum = new double[block[0].length]; sum[] = 0; }
+		auto part = new double[sum.length];
+		part[] = 0;
+		foreach(i;1..block.length) {
+			double t1 = measured((start+i-1)*step), t2 = measured((start+i)*step);
+			auto   y1 = block[i-1], y2 = block[i];
+			if (cut.resolution > 0) {
+				part[] += y1[]*(step/2*cut.acceptance(t1)) + y2[]*(step/2*cut.acceptance(t2));
+				continue;
+			}
+			// accepted part of this interval as fractions s1..s2
+			double s1 = 0, s2 = 1;
+			if (t1 == t2) { if (t1 < cut.min || t1 > cut.max) continue; }
+			else {
+				double sa = (cut.min-t1)/(t2-t1), sb = (cut.max-t1)/(t2-t1);
+				s1 = fmax(0, fmin(sa,sb));
+				s2 = fmin(1, fmax(sa,sb));
+				if (s2 <= s1) continue;
+			}
+			part[] += y1[]*(step*((s2-s1)-(s2*s2-s1*s1)/2)) + y2[]*(step*(s2*s2-s1*s1)/2);
+		}
+		sum[] += part[];
+		last       = block[$-1].dup;
+		last_angle = (start+block.length-1)*step;
+		if (measured(last_angle) > cut.max+8*cut.resolution) return sum;
+		if (last_angle > grazing_angle && measured(last_angle) > cut.min+4*cut.resolution && all_levels(sum.length, l => part[l] <= 1e-5*sum[l])) return sum;
+	}
+	stopped = true;
+	if (sum.length == 0) { sum = e.waves(largest_eikonal_angle); sum[] = 0; }
+	return sum;
+}
+private bool all_levels(size_t n, scope bool delegate(size_t) f) {
+	foreach(i;1..n) if (!f(i)) return false;
+	return true;
 }
 
 /+ Average of a differential cross section over the angular resolution (see angular_cut module). y contains values for theta
@@ -396,6 +458,17 @@ unittest {
 		foreach(mu;-2..3) expected += 2*PI*b*0.01*a(b,mu).sqAbs*phase(b).transmission;
 	}
 	assert(isClose(integral, expected, 2e-3));
+	// angular cuts in both systems, with and without resolution
+	bool stopped;
+	assert(isClose(integrate_with_cut(wave, AngularCut(0,PI,true), 0.1, stopped)[1], integral, 1e-3) && !stopped);
+	foreach(sigma;[0.0,0.01]) {
+		double parts = 0;
+		foreach(range;[[0.0,0.0123],[0.0123,double(PI)]]) parts += integrate_with_cut(wave, AngularCut(range[0],range[1],false,sigma), 0.1, stopped)[1];
+		assert(isClose(parts, integral, 1e-3));
+	}
+	double t1 = 0.0401, t2 = 0.0702, part = 0;
+	foreach(i;0..301) part += (i == 0 || i == 300 ? 0.5 : 1)*1e-4*wave.par.to_lab(t => 2*PI*sin(t1+i*(t2-t1)/300)*wave.waves(t)[1], t1+i*(t2-t1)/300)*(t2-t1)/0.03;
+	assert(isClose(integrate_with_cut(wave, AngularCut(t1,t2), 0.1, stopped)[1], part, 2e-3));
 	// but not each of the angles: interference
 	double deviation = 0;
 	foreach(i;50..120) deviation = fmax(deviation, wave.waves(i*1e-3)[1]/fmax(1e-3,wave.classical(i*1e-3)[1])-1);

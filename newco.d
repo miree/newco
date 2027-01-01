@@ -409,9 +409,68 @@ void report_cross_sections(Scan[] scans, const Settings settings) {
 			writefln("# GDR     %14s %14.6g", mode, scans.average(s => 10*integrate_cross_section(b, s.column(m, (ref r) => giant_probability(r, settings)))));
 		writefln("# GDR     %14s %14.6g", "Winther/Alder", scans.average(s => 10*integrate_cross_section(b, s.points.map!(p => winther_alder_giant(p, settings)).array)));
 	}
+	if (settings.potential && (settings.use_cut || settings.distribution_file.length)) check_impact_parameters_for_waves(scans, settings);
 	if (settings.use_cut) report_cut(scans, settings);
 	if (settings.distribution_file.length) report_distribution(scans, settings);
 	if (settings.gammas)  report_gammas(scans, settings);
+}
+
+/// everything that is needed for interference between impact parameters, one for each energy in the target
+Eikonal[] create_eikonals(Scan[] scans, const Settings settings, size_t m) {
+	import std.range : iota;
+	string mode = settings.modes[m];
+	size_t M = settings.modes.length;
+	Eikonal[] result;
+	foreach(s;scans) {
+		auto par = WaveParameters.create(s.points[0], mode != "classical" && mode != "magnetic");
+		result ~= new Eikonal(par, s.b, mode == "straightline" ? s.angles_cm_relativistic : s.column(m, (ref r) => r.trajectory.theta_cm),
+			iota(s.points.length).map!(i => s.results[i*M+m].phase).array, settings.nucleus.low_levels.map!(l => l.twoI).array,
+			iota(s.points.length).map!((i) { Complex!double[][] a = s.results[i*M+m].excitation.amplitudes; return a; }).array);
+	}
+	return result;
+}
+/// warnings if the impact parameters are not suitable for cross sections with interference
+void check_impact_parameters_for_waves(Scan[] scans, const Settings settings) {
+	size_t M = settings.modes.length;
+	foreach(m,mode;settings.modes) {
+		foreach(s;scans[$/2..$/2+1]) foreach(i;1..s.points.length) {
+			double T1 = s.results[(i-1)*M+m].transmission, T2 = s.results[i*M+m].transmission;
+			if (T1 < 0.5 && T2 >= 0.5 && s.b[i]-s.b[i-1] > 0.5) 
+				stderr.writefln("Warning: %s: distance of the impact parameters is %.2g fm where absorption starts. Use more --steps for the cross sections with interference", mode, s.b[i]-s.b[i-1]);
+		}
+	}
+}
+
+/// Cross sections for the angular range settings.cut, with interference between impact parameters, in mbarn. Empty if this is not possible
+double[] waves_in_cut(Scan[] scans, const Settings settings, size_t m) {
+	if (!settings.potential || scans.any!(s => s.results[m].transmission > 1e-3)) return [];
+	size_t L = settings.nucleus.low_levels.length;
+	auto sum = new double[L], beyond = new double[L], missing = new double[L];
+	sum[] = 0; beyond[] = 0; missing[] = 0;
+	foreach(k,e;create_eikonals(scans, settings, m)) {
+		auto s     = scans[k];
+		auto b     = s.b;
+		auto theta = settings.modes[m] == "straightline" ? s.angles_cm_relativistic : s.column(m, (ref r) => r.trajectory.theta_cm);
+		auto T     = s.column(m, (ref r) => r.transmission);
+		double grazing = 0;
+		foreach(i;0..b.length) if (T[i] > 0.01) grazing = fmax(grazing, fold(theta[i]));
+		bool stopped;
+		sum[] += integrate_with_cut(e, settings.cut, grazing, stopped)[]*(10*s.weight);
+		foreach(l;1..L) {
+			auto P = s.column(m, (ref r) => r.excitation.level_probability[l]);
+			if (stopped) beyond[l] += 10*s.weight*integrate_with_cut(b, P, theta, AngularCut(largest_eikonal_angle, PI, true)).integral;
+			// the largest impact parameters are faded out
+			foreach(i;1..b.length) {
+				double angle = settings.cut.cm ? fold(theta[i]) : e.par.lab_angle(fold(theta[i]));
+				missing[l] += 10*s.weight*log(b[i]/b[i-1])*2*PI*b[i]*b[i]*P[i]*(1-Eikonal.end_of_scan(b[i]/b[$-1]))*settings.cut.acceptance(angle);
+			}
+		}
+	}
+	foreach(l;1..L) {
+		if (beyond[l] > 0.01*sum[l]) return [];
+		if (missing[l] > 0.01*sum[l]) stderr.writefln("Warning: level %s, %s: cross sections with interference need larger impact parameters, about %.2g%% are missing", l, settings.modes[m], 100*missing[l]/sum[l]);
+	}
+	return sum;
 }
 
 /// Cross sections for the angular range settings.cut. Winther/Alder uses the angles of the relativistic mode
@@ -419,8 +478,10 @@ void report_cut(Scan[] scans, const Settings settings) {
 	writefln("# cross sections for projectile scattering angles from %.6g to %.6g degree (%s system) in mbarn%s", settings.cut.min*180/PI, 
 		settings.cut.max*180/PI, settings.cut.cm ? "cm" : "lab", settings.potential ? potential_text(settings) : "");
 	if (settings.cut.resolution > 0) writefln("# including an angular resolution of sigma = %.3g degree (projected on a plane)", settings.cut.resolution*180/PI);
+	double[][] waves; // [mode][level]
+	foreach(m;0..settings.modes.length) waves ~= waves_in_cut(scans, settings, m);
 	foreach(l;1..settings.nucleus.low_levels.length) {
-		void print(string name, scope double[] delegate(Scan) P, scope double[] delegate(Scan) theta) {
+		void print(string name, scope double[] delegate(Scan) P, scope double[] delegate(Scan) theta, string interference = "") {
 			double sum = 0, b_min, b_max;
 			bool   problem = false;
 			foreach(s;scans) {
@@ -432,11 +493,12 @@ void report_cut(Scan[] scans, const Settings settings) {
 					b_max = isNaN(b_max) ? r.b_max : fmax(b_max, r.b_max);
 				}
 			}
-			if (isNaN(b_min)) writefln("# level %s %14s %14.6g (no impact parameter of the scan has such an angle)", l, name, sum);
-			else              writefln("# level %s %14s %14.6g (b = %.6g to %.6g fm)", l, name, sum, b_min, b_max);
+			if (isNaN(b_min)) writefln("# level %s %14s %14.6g (no impact parameter of the scan has such an angle)%s", l, name, sum, interference);
+			else              writefln("# level %s %14s %14.6g (b = %.6g to %.6g fm)%s", l, name, sum, b_min, b_max, interference);
 			if (problem) stderr.writefln("Warning: level %s, %s: range of impact parameters is too small for these angles", l, name);
 		}
-		foreach(m,mode;settings.modes) print(mode, s => s.column(m, (ref r) => r.excitation.level_probability[l]), s => s.angles(m));
+		foreach(m,mode;settings.modes) print(mode, s => s.column(m, (ref r) => r.excitation.level_probability[l]), s => s.angles(m),
+			waves[m].length ? format(", %.6g with interference", waves[m][l]) : "");
 		if (scans[0].winther_alder(l)[0] > 0) print("Winther/Alder", s => s.winther_alder(l), s => s.relativistic_angles);
 	}
 }
@@ -445,7 +507,7 @@ void report_cut(Scan[] scans, const Settings settings) {
 void report_distribution(Scan[] scans, const Settings settings) {
 	import std.parallelism;
 	import std.range : iota;
-	size_t M = settings.modes.length, L = settings.nucleus.low_levels.length;
+	size_t L = settings.nucleus.low_levels.length;
 	bool   cm = settings.cut.cm;
 	string frame = cm ? "cm" : "lab";
 	double sigma = settings.cut.resolution;
@@ -455,28 +517,18 @@ void report_distribution(Scan[] scans, const Settings settings) {
 	file.writeln( "# classical: from the relation between impact parameter and angle. waves: including interference (eikonal approximation)");
 	if (sigma > 0) file.writefln("# smeared: average over an angular resolution of sigma = %.4g mrad (projected on a plane)", sigma*1e3);
 	foreach(m,mode;settings.modes) {
-		Eikonal[] eikonals;
+		auto   eikonals  = create_eikonals(scans, settings, m);
 		double theta_min = 0, theta_max = double.infinity;
-		foreach(s;scans) {
-			auto par = WaveParameters.create(s.points[0], mode != "classical" && mode != "magnetic");
-			eikonals ~= new Eikonal(par, s.b, mode == "straightline" ? s.angles_cm_relativistic : s.column(m, (ref r) => r.trajectory.theta_cm),
-				iota(s.points.length).map!(i => s.results[i*M+m].phase).array, settings.nucleus.low_levels.map!(l => l.twoI).array,
-				iota(s.points.length).map!((i) { Complex!double[][] a = s.results[i*M+m].excitation.amplitudes; return a; }).array);
-			auto convert = (double t) => cm ? t : par.lab_angle(t);
-			theta_min = fmax(theta_min, convert(eikonals[$-1].min_angle));
-			theta_max = fmin(theta_max, convert(eikonals[$-1].max_angle));
+		foreach(e;eikonals) {
+			auto convert = (double t) => cm ? t : e.par.lab_angle(t);
+			theta_min = fmax(theta_min, convert(e.min_angle));
+			theta_max = fmin(theta_max, convert(e.max_angle));
 		}
 		double t1 = isNaN(settings.distribution_min) ? theta_min : settings.distribution_min;
 		double t2 = isNaN(settings.distribution_max) ? theta_max : settings.distribution_max;
 		if (!(t2 > t1)) throw new Exception("empty range of angles for --distribution");
 		if (t1 < theta_min*0.999) stderr.writefln("Warning: %s: differential cross sections below %.4g degree need larger impact parameters", mode, theta_min*180/PI);
 		if (t2 > 0.35) stderr.writefln("Warning: %s: the eikonal approximation is only valid for small angles", mode);
-		if (scans[$/2].results[m].transmission > 1e-3) stderr.writefln("Warning: %s: differential cross sections need smaller impact parameters, until everything is absorbed", mode);
-		foreach(s;scans[$/2..$/2+1]) foreach(i;1..s.points.length) {
-			double T1 = s.results[(i-1)*M+m].transmission, T2 = s.results[i*M+m].transmission;
-			if (T1 < 0.5 && T2 >= 0.5 && s.b[i]-s.b[i-1] > 0.5) 
-				stderr.writefln("Warning: %s: distance of the impact parameters is %.2g fm where absorption starts. Use more --steps for the differential cross sections", mode, s.b[i]-s.b[i-1]);
-		}
 
 		// result: [classical levels, waves levels, Rutherford] in mb/sr
 		double[] cross_sections(double theta) {
@@ -655,13 +707,13 @@ int main(string[] args) {
 				"absorption", "imaginary part W(r) [MeV] of an optical potential U=V-iW: ws:W0:R:a (Woods-Saxon), wsd:W0:R:a (surface, i.e. derivative), file:NAME (columns r W), or trhorho (from densities and nucleon-nucleon cross sections). Can be used more than once, terms are added", &absorption_terms,
 				"real", "real part of the optical potential, a positive number means attraction: ws:V0:R:a, wsd:V0:R:a, file:NAME (same as for --absorption), ratio:X (X times the imaginary part), or trhorho (real part of the t-rho-rho potential)", &real_terms,
 				"nuclear", "nuclear excitation by the optical potential. The surface of the excited nucleus is deformed according to the electric matrix elements (except E1)", &settings.nuclear,
-				"nuclear-force", "the real part of the optical potential acts on the trajectories. Without this option it only changes the phase of the waves in --distribution", &settings.nuclear_force,
+				"nuclear-force", "the real part of the optical potential acts on the trajectories. Without this option it only changes the phase of the waves (--distribution and interference in --theta)", &settings.nuclear_force,
 				"deformation-length", "with --nuclear: reduced matrix element from:to:multipolarity:value of the deformation length [fm], e.g. 0:1:E2:1.4, replaces the value derived from the electric matrix element", &deformation_lengths,
 				"density", "density for --absorption trhorho, given as nucleus:shape. Nucleus is projectile|target, with -p or -n appended for protons or neutrons only. Shape of the point nucleon density is fermi:R:a, ho:RMS (2 to 8 protons/neutrons), gauss:RMS, or file:NAME (columns r rho)", &densities,
 				"substates", "print also the population of the magnetic substates (z-axis in beam direction)", &settings.substates,
 				"Emax", "scan energies from --energy to this value [MeV/u]", &Emax,
 				"bmax", "scan impact parameters from --ipar to this value [fm] and calculate the cross section", &bmax,
-				"theta", "with --bmax: calculate cross sections also for this range of projectile scattering angles min:max [degree]", &theta_range,
+				"theta", "with --bmax: calculate cross sections also for this range of projectile scattering angles min:max [degree]. With --absorption also with interference between impact parameters", &theta_range,
 				"theta-frame", "angles of --theta are in this system: lab|cm", &theta_frame,
 				"theta-resolution", "sigma of the measured scattering angle [degree], projected on a plane (detector resolution and beam divergence, without multiple scattering)", &resolution,
 				"no-multiple-scattering", "with --thickness and --theta or --distribution: don't include multiple scattering in the angular resolution", &no_multiple_scattering,
@@ -751,13 +803,15 @@ int main(string[] args) {
 			if (isNaN(bmax) || levels.length < 2) throw new Exception("--theta needs a scan of the impact parameter (--bmax) and at least two levels");
 			settings.use_cut = true;
 			settings.cut     = AngularCut.parse(theta_range, theta_frame);
+			if (real_terms.length && !settings.nuclear_force)
+				stderr.writeln("Warning: --theta with --real, but without --nuclear-force: the angles don't contain the nuclear attraction. Cross sections behind the grazing angle can be wrong");
 		}
 
 		if (!["lab","cm"].canFind(theta_frame)) throw new Exception("frame of the angles has to be lab or cm, not " ~ theta_frame);
 		settings.cut.cm = theta_frame == "cm";
 		if (settings.distribution_file.length) {
 			if (isNaN(bmax) || levels.length < 2 || !settings.potential) throw new Exception("--distribution needs a scan of the impact parameter (--bmax), at least two levels, and --absorption");
-			if (real_terms.length && !settings.nuclear_force)
+			if (real_terms.length && !settings.nuclear_force && !settings.use_cut)
 				stderr.writeln("Warning: --distribution with --real, but without --nuclear-force: cross sections can be up to 30% too low behind the grazing angle, and more in the minima of the diffraction pattern");
 			if (distribution_range.length) {
 				auto parts = distribution_range.split(':');

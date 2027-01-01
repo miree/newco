@@ -643,7 +643,7 @@ Many more tests are built in (`make test`).
 
 **What is not included**
 
-* *Nuclear force on the trajectory.* It is only included with `--nuclear-force`. By default, the attraction changes the phase of the waves (`--distribution`), but not the angles used for `--theta`.
+* *Nuclear force on the trajectory.* It is only included with `--nuclear-force`. By default, the attraction changes the phase of the waves (`--distribution`, and the result with interference of `--theta`), but not the angles of the classical result.
 * *Large deformation.* Nuclear excitation is calculated in first order of the deformation length. This is a rough approximation if it is larger than the thickness of the surface.
 * *Energy loss due to the excitation, and due to radiation.* The trajectory doesn't know about the excitation.
 * *Size of the partner.* It is treated as a point charge. This is correct as long as the nuclei don't overlap.

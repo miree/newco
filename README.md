@@ -144,6 +144,13 @@ in the laboratory system or with `--theta-frame cm` in the center of mass system
 parameters of the scan have to cover these angles, otherwise there is a warning. Straight lines have no scattering angle, so 
 `straightline` and Winther/Alder use the relation between b and angle from the relativistic trajectories. 
 
+With `--absorption`, there is a second result "with interference" in the same line. The first one is classical: each impact parameter has one scattering angle. 
+The second one includes that the projectile is a wave, as for `--distribution`. **With `--nuclear`, use the result with interference.** Nuclear excitation happens only in a narrow region 
+of impact parameters, and the waves from there are spread over many angles. For 26Mg on 209Bi at 79 MeV/u below 2.38 degree, and a potential with strong nuclear excitation, the classical result 
+is 44 mb, the one with interference 62 mb (64 and 61 mb with `--nuclear-force`). Without nuclear excitation both are usually the same within a few percent. Also here, use `--nuclear-force` if there is a real part of the potential.
+The result with interference is missing if the scan doesn't start where everything is absorbed, or if a relevant part is at angles above 20 degree (center of mass), because the approximation is only valid for small angles. 
+Winther/Alder and the gamma rays (`--gamma`) always use the classical relation.
+
 `--theta-resolution` is the sigma [degree], projected on a plane, of the measured angle: detector resolution and beam divergence. With 
 `--thickness`, multiple scattering in the target (angular straggling; formula of Lynch and Dahl, only the Gaussian part) is added to this, if there 
 is no `--no-multiple-scattering`. This is only possible for laboratory angles.
