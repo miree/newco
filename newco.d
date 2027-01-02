@@ -27,7 +27,7 @@ import std.format;
 import std.algorithm;
 import std.array;
 import std.complex : Complex;
-import std.range : enumerate;
+import std.range : enumerate, iota;
 
 import kinematics;
 import trajectory;
@@ -106,6 +106,15 @@ DeformationLength parse_deformation_length(string s) {
 	auto me = parse_matrix_element(s);
 	if (me.pole.type != 'E') throw new Exception("deformation length is only possible for electric multipoles, not " ~ s);
 	return DeformationLength(me.from, me.to, me.pole.lambda, me.value);
+}
+
+/// parse something like "0:1:E3:FILE", or only "FILE" for all transitions
+TransitionShape parse_transition_potential(string s) {
+	import std.regex;
+	auto m = s.matchFirst(regex(`^(\d+):(\d+):([A-Za-z])(\d+):(.+)$`));
+	if (m.empty) return TransitionShape(0, 0, 0, TransitionPotential.read(s));
+	if (!"Ee".canFind(m[3]) || m[4].to!int == 0) throw new Exception("transition potential is only possible for electric multipoles, not " ~ s);
+	return TransitionShape(m[1].to!int, m[2].to!int, m[4].to!int, TransitionPotential.read(m[5]));
 }
 
 /// parse something like "target:fermi:6.5:0.5" or "projectile-n:ho:2.4", result is [projectile,target][protons,neutrons]
@@ -667,7 +676,7 @@ int main(string[] args) {
 		string mode = "classical"; // select between classical/magnetic/relativistic/straightline
 		string projectile, target; // these allow input of isotopes in the form 208Pb or Pb-208
 		string excite = "projectile";
-		string[] levels, matrix_elements, absorption_terms, real_terms, deformation_lengths, densities, conversions;
+		string[] levels, matrix_elements, absorption_terms, real_terms, deformation_lengths, transition_potentials, densities, conversions;
 		string distribution_range;
 		string theta_range, gamma_angles, theta_frame = "lab";
 		bool   compare, no_recoil, no_multiple_scattering, frame_given;
@@ -709,6 +718,7 @@ int main(string[] args) {
 				"nuclear", "nuclear excitation by the optical potential. The surface of the excited nucleus is deformed according to the electric matrix elements (except E1)", &settings.nuclear,
 				"nuclear-force", "the real part of the optical potential acts on the trajectories. Without this option it only changes the phase of the waves (--distribution and interference in --theta)", &settings.nuclear_force,
 				"deformation-length", "with --nuclear: reduced matrix element from:to:multipolarity:value of the deformation length [fm], e.g. 0:1:E2:1.4, replaces the value derived from the electric matrix element", &deformation_lengths,
+				"transition-potential", "with --nuclear: file with three columns r [fm], attraction and absorption [MeV/fm] for a deformation length of 1 fm, used instead of the derivative of the optical potential. FILE for all transitions, or from:to:multipolarity:FILE, e.g. 0:1:E3:FILE, for one of them. Can be used more than once", &transition_potentials,
 				"density", "density for --absorption trhorho, given as nucleus:shape. Nucleus is projectile|target, with -p or -n appended for protons or neutrons only. Shape of the point nucleon density is fermi:R:a, ho:RMS (2 to 8 protons/neutrons), gauss:RMS, or file:NAME (columns r rho)", &densities,
 				"substates", "print also the population of the magnetic substates (z-axis in beam direction)", &settings.substates,
 				"Emax", "scan energies from --energy to this value [MeV/u]", &Emax,
@@ -772,6 +782,7 @@ int main(string[] args) {
 		settings.nucleus.levels          = levels.map!parse_level.array;
 		settings.nucleus.matrix_elements = matrix_elements.map!parse_matrix_element.array;
 		settings.nucleus.deformation_lengths = deformation_lengths.map!parse_deformation_length.array;
+		settings.nucleus.transition_shapes   = transition_potentials.map!parse_transition_potential.array;
 		if (levels.length || matrix_elements.length) settings.nucleus.check();
 		if (gdr) with(traj_pars) giant.add_to(settings.nucleus, settings.excited == 0 ? Ap : At, settings.excited == 0 ? Zp : Zt);
 		else if (!isNaN(giant.energy) || giant.strength != 1 || giant.coupling != 1) throw new Exception("--gdr-energy, --gdr-strength and --gdr-coupling need --gdr");
@@ -797,6 +808,14 @@ int main(string[] args) {
 				throw new Exception("--nuclear-force in relativistic mode is only possible with --frame cm (this is the default then)");
 		}
 		if (deformation_lengths.length && !settings.nuclear) throw new Exception("--deformation-length needs --nuclear");
+		if (transition_potentials.length && !settings.nuclear) throw new Exception("--transition-potential needs --nuclear");
+		foreach(i,shape;settings.nucleus.transition_shapes) with(traj_pars) {
+			auto name = "Warning: transition potential " ~ transition_potentials[i];
+			bool used = iota(matrix_elements.length).any!(k => settings.nucleus.transition_potential(k) is shape.potential && 
+				settings.nucleus.deformation_length(k, settings.excited == 0 ? Ap : At, settings.excited == 0 ? Zp : Zt) != 0);
+			if (!used) stderr.writeln(name, " has no effect. It is multiplied with the deformation length, and this is 0 (always for E1 without --deformation-length)");
+			if (shape.potential.remainder > 0.01) stderr.writefln("%s has still %.2g%% of its maximum at the last point. It is 0 behind it", name, 100*shape.potential.remainder);
+		}
 		if (densities.length && !absorption_terms.canFind("trhorho")) throw new Exception("--density needs --absorption trhorho");
 
 		if (theta_range.length) {

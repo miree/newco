@@ -451,6 +451,8 @@ target. It also takes into account that many small deflections in the target blu
 **The nuclear force excites, too.** Nuclei that just touch each other don't always break up. The nuclear force can also excite them, and leads to the same excited states as the 
 electromagnetic field. Imagine the vibrating surface of the nucleus: where it bulges out towards the partner, the attraction is stronger. 
 This pulls on the surface and changes its shape. Newco includes this with the option `--nuclear`.
+It assumes that the whole potential follows the surface. This is good for the simple shapes of 2<sup>+</sup> states. The pattern on the surface gets finer for higher multipoles, and the partner nucleus, which has a size itself, feels only an average of it. 
+Then the force is weaker than in this simple picture. A better calculated function can be given with `--transition-potential`.
 
 **Both forces pull in opposite directions.** The electric field pushes the charge away from the partner, the nuclear force pulls the surface towards it. The amplitudes have opposite 
 signs and partly cancel each other. In the example they do this at b = 13 fm (left picture). Closer than that, the nuclear force wins, and a second maximum appears. At b > 17 fm the nuclear 
@@ -644,6 +646,7 @@ Many more tests are built in (`make test`).
 **What is not included**
 
 * *Nuclear force on the trajectory.* It is only included with `--nuclear-force`. By default, the attraction changes the phase of the waves (`--distribution`, and the result with interference of `--theta`), but not the angles of the classical result.
+* *Nuclear excitation of 3<sup>-</sup> and higher states.* By default it follows the derivative of the optical potential, which is too strong for them. A folded transition potential (`--transition-potential`) has to be calculated with another program.
 * *Large deformation.* Nuclear excitation is calculated in first order of the deformation length. This is a rough approximation if it is larger than the thickness of the surface.
 * *Energy loss due to the excitation, and due to radiation.* The trajectory doesn't know about the excitation.
 * *Size of the partner.* It is treated as a point charge. This is correct as long as the nuclei don't overlap.

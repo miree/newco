@@ -30,6 +30,7 @@
  +
  + in first order of the deformation length delta. It has the same structure as the electric multipoles, so it only adds another 
  + term to V(tau). This term isn't hermitian because of W. U and the distance are defined in the center of mass system. 
+ + -dU/dr can be replaced by another function, for all transitions or for some of them (TransitionPotential).
  + The undeformed potential is a common factor of all amplitudes and not included here (see absorption module).
  +/
 module excitation;
@@ -40,7 +41,7 @@ import kinematics;
 import trajectory;
 import dynamics;
 import multipole;
-import absorption : LocalPotential;
+import absorption : LocalPotential, TransitionPotential;
 static import winther_alder;
 
 struct Level
@@ -77,12 +78,20 @@ struct DeformationLength
 	double value;
 }
 
+/// radial shape of the nuclear excitation for one transition, or for all transitions without their own shape if lambda is 0
+struct TransitionShape
+{
+	int from, to, lambda;
+	TransitionPotential potential;
+}
+
 /// a nucleus with its levels. Level 0 is the initial state.
 struct Nucleus
 {
 	Level[]         levels;
 	MatrixElement[] matrix_elements;
 	DeformationLength[] deformation_lengths; // only needed for nuclear excitation, if they are different from the default
+	TransitionShape[]   transition_shapes;   // only needed for nuclear excitation, if it doesn't follow the derivative of the optical potential
 	size_t          n_giant; // the last n_giant levels belong to the giant dipole resonance, see giant_dipole module
 
 	/// all levels without the giant dipole resonance
@@ -102,6 +111,15 @@ struct Nucleus
 		if (me.pole.lambda == 1) return 0;
 		return 4*PI*me.value/(3*Z*nuclear_radius(A)^^(me.pole.lambda-1));
 	}
+	/// radial shape of the nuclear excitation for one of the matrix elements, null for the derivative of the optical potential
+	const(TransitionPotential) transition_potential(size_t i) const {
+		auto me = matrix_elements[i];
+		foreach(s;transition_shapes) if (s.lambda == me.pole.lambda && same_transition(s, me)) return s.potential;
+		foreach(s;transition_shapes) if (s.lambda == 0) return s.potential;
+		return null;
+	}
+	private static bool same_transition(A,B)(A a, B b) { return (a.from == b.from && a.to == b.to) || (a.from == b.to && a.to == b.from); }
+
 	static double nuclear_radius(int A) { return 1.2*cbrt(cast(double)A); }
 
 	void check() const {
@@ -120,11 +138,17 @@ struct Nucleus
 					name ~ ": defined more than once");
 		}
 		foreach(d;deformation_lengths) with(d) {
-			bool found = false;
-			foreach(me;matrix_elements) if (me.pole == Multipolarity('E',lambda) && 
-				((me.from == from && me.to == to) || (me.from == to && me.to == from))) found = true;
-			enforce(found, format("deformation length %s:%s:%s: there is no matrix element E%s for this transition (it can be 0)", from, to, lambda, lambda));
+			enforce(has_matrix_element(d), format("deformation length %s:%s:E%s: there is no matrix element for this transition (it can be 0)", from, to, lambda));
 		}
+		foreach(i,s;transition_shapes) {
+			string name = s.lambda ? format("transition potential %s:%s:E%s", s.from, s.to, s.lambda) : "transition potential for all transitions";
+			enforce(s.lambda == 0 || has_matrix_element(s), name ~ ": there is no matrix element for this transition (it can be 0)");
+			foreach(other;transition_shapes[0..i]) enforce(other.lambda != s.lambda || (s.lambda && !same_transition(other, s)), name ~ ": defined more than once");
+		}
+	}
+	private bool has_matrix_element(T)(T t) const {
+		foreach(me;matrix_elements) if (me.pole == Multipolarity('E',t.lambda) && same_transition(me, t)) return true;
+		return false;
 	}
 }
 
@@ -151,6 +175,7 @@ class CoupledChannels
 			int r, s, pole, mu_index;
 			double factor, nuclear_factor, omega; // omega = (E_r-E_s)/hbar
 			bool hermitian_partner;
+			size_t shape; // index in shapes
 		}
 		CollisionDynamics  dyn;
 		int                n;  // index of the excited nucleus (0=projectile, 1=target)
@@ -160,6 +185,8 @@ class CoupledChannels
 		MultipoleExpansion expansion;
 		Complex!double[][] S;
 		const LocalPotential potential; // for nuclear excitation
+		const(TransitionPotential)[] shapes = [null]; // radial shapes of the nuclear excitation, null is the derivative of the potential
+		double[2][]        dU;     // their values
 		int                n_initial; // number of magnetic substates of the initial level
 		double             t0, tau0, t_max;
 	}
@@ -186,6 +213,10 @@ class CoupledChannels
 		S         = expansion.allocate();
 
 		foreach(i,me;nucleus.matrix_elements) {
+			auto   transition = nucleus.transition_potential(i);
+			size_t shape      = 0;
+			while (shape < shapes.length && shapes[shape] !is transition) ++shape;
+			if (shape == shapes.length) shapes ~= transition;
 			// r is a substate of level "to", s is a substate of level "from"
 			int Ir = nucleus.levels[me.to].twoI, Is = nucleus.levels[me.from].twoI, l = me.pole.lambda;
 			double sign    = ((Ir-Is)/2) % 2 ? -1 : 1; // <r||M||s> = sign*<s||M||r>
@@ -197,9 +228,10 @@ class CoupledChannels
 				double factor = (((Ir-Mr)/2) % 2 ? -1 : 1) * gsl_sf_coupling_3j(Ir,2*l,Is, -Mr,2*mu,Ms);
 				if (factor*reduced == 0 && factor*length == 0) continue;
 				couplings ~= Coupling(r, s, cast(int)poles.countUntil(me.pole), l+mu, factor*reduced, factor*length,
-				                      (nucleus.levels[me.to].E-nucleus.levels[me.from].E)/NatureConstants.hbar, me.from != me.to);
+				                      (nucleus.levels[me.to].E-nucleus.levels[me.from].E)/NatureConstants.hbar, me.from != me.to, shape);
 			}
 		}
+		dU = new double[2][shapes.length];
 	}
 
 	/+ The interaction is switched on and off smoothly far away from the collision partner, because a 
@@ -225,14 +257,17 @@ class CoupledChannels
 		if (strength == 0) return 0;
 		expansion.calculate(dyn, n, frame, ys[dim-1], S);
 
-		double[2] dU = 0;
 		double cos_theta, phi_r;
 		if (!potential.empty) {
 			// direction of the other nucleus relative to the non-rotating axes
 			double rate;
 			Vec    r = dyn.partner_cm(n, t, rate);
 			double R = r.length, ct = cos(ys[dim-1]), st = sin(ys[dim-1]);
-			dU[]      = potential.derivative(R)[] * (switch_function((t-t0)/t_max)/NatureConstants.hbar*rate);
+			double factor = switch_function((t-t0)/t_max)/NatureConstants.hbar*rate;
+			foreach(i,shape;shapes) {
+				dU[i]    = shape is null ? potential.derivative(R) : shape(R);
+				dU[i][] *= factor;
+			}
 			cos_theta = fmax(-1, fmin(1, (ct*r[0]+st*r[1])/R));
 			phi_r     = ct*r[1]-st*r[0] < 0 ? PI : 0;
 		}
@@ -242,10 +277,10 @@ class CoupledChannels
 			// Q = V_rs/(i*hbar) * exp(i*omega*tau), P is the same for V_sr
 			auto Q = S[cpl.pole][cpl.mu_index] * e * complex(0,-cpl.factor*strength);
 			auto P = -Q.conj;
-			if (cpl.nuclear_factor != 0 && (dU[0] != 0 || dU[1] != 0)) {
+			if (cpl.nuclear_factor != 0 && (dU[cpl.shape][0] != 0 || dU[cpl.shape][1] != 0)) {
 				int  l = expansion.poles[cpl.pole].lambda;
 				auto X = Ylm(l, cpl.mu_index-l, cos_theta, phi_r).conj * e * cpl.nuclear_factor;
-				auto f = complex(dU[1], dU[0]); // = i*d(V-i*W)/dr
+				auto f = complex(dU[cpl.shape][1], dU[cpl.shape][0]); // = i*d(V-i*W)/dr
 				Q += f*X;
 				P += f*X.conj;
 			}
@@ -534,6 +569,29 @@ unittest { // nuclear and Coulomb excitation: independent of the reference frame
 		}
 		assert(fabs(lab.level_probability[1]/coulomb.level_probability[1]-1) > 0.05);
 	}
+}
+unittest { // transition potentials: the derivative of the optical potential gives the same result. Otherwise only their own transitions change
+	auto U = LocalPotential([new WoodsSaxon(50,11.5,0.7)], [new WoodsSaxon(60,11.5,0.7)]);
+	double[] r, V, W, zero;
+	foreach(i;0..601) { r ~= 0.05*i; V ~= -60*U.absorptive[0].derivative(r[$-1])/50; W ~= -U.absorptive[0].derivative(r[$-1]); zero ~= 0; }
+	auto same = new TransitionPotential(r, V, W), nothing = new TransitionPotential(r, zero, zero);
+	auto nuc  = Nucleus([Level(0,0,1),Level(0.6,4,1),Level(1.5,6,-1)], [MatrixElement(0,1,Multipolarity('E',2),40),MatrixElement(0,2,Multipolarity('E',3),300)]);
+	auto dyn  = simulate("relativistic", TrajectoryParameters(80,197,36,79,0.5,13.5), 1e-9, 1e6);
+	auto run  = (TransitionShape[] shapes, LocalPotential U) { 
+		auto n = nuc; 
+		n.transition_shapes = shapes; 
+		return new CoupledChannels(dyn, 0, n, U).run(ExcitationSettings(1e-10)).level_probability; 
+	};
+	auto normal = run([], U), coulomb = run([], LocalPotential());
+	foreach(P;[run([TransitionShape(0,0,0,same)], U), run([TransitionShape(0,0,0,nothing),TransitionShape(1,0,2,same),TransitionShape(0,2,3,same)], U)])
+		foreach(i;0..3) assert(fabs(P[i]-normal[i]) < 1e-7);
+	auto none = run([TransitionShape(0,0,0,nothing)], U), only2 = run([TransitionShape(0,2,3,nothing)], U);
+	foreach(i;0..3) assert(fabs(none[i]-coulomb[i]) < 1e-9);
+	assert(fabs(normal[2]/coulomb[2]-1) > 0.1 && isClose(only2[1], normal[1], 1e-2) && isClose(only2[2], coulomb[2], 1e-2));
+	import std.exception;
+	assertThrown(run([TransitionShape(0,1,3,same)], U));
+	assertThrown(run([TransitionShape(0,1,2,same),TransitionShape(1,0,2,same)], U));
+	assertThrown(run([TransitionShape(0,0,0,same),TransitionShape(0,0,0,same)], U));
 }
 unittest { // default for the deformation length
 	auto nuc = Nucleus([Level(0,0),Level(0.6166,4),Level(1,2)], [MatrixElement(0,1,Multipolarity('E',2),61.8),MatrixElement(0,2,Multipolarity('E',1),1),MatrixElement(1,2,Multipolarity('E',1),1)]);

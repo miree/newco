@@ -108,21 +108,8 @@ class TabulatedPotential : PotentialShape
 
 	/// read two columns: r [fm] and W [MeV]. Everything after # is ignored
 	static TabulatedPotential read(string filename) {
-		import std.stdio, std.string, std.array, std.conv, std.algorithm;
-		double[] r, W;
-		int number = 0;
-		foreach(line; File(filename).byLine) {
-			++number;
-			auto columns = line.findSplit("#")[0].split;
-			if (columns.length == 0) continue;
-			try {
-				if (columns.length < 2) throw new Exception("missing column");
-				r ~= columns[0].to!double;
-				W ~= columns[1].to!double;
-			}
-			catch (Exception) throw new Exception(format("%s line %s: expected two numbers, r and W", filename, number));
-		}
-		return new TabulatedPotential(r, W);
+		auto columns = read_columns!2(filename, "two numbers, r and W");
+		return new TabulatedPotential(columns[0], columns[1]);
 	}
 	double opCall(double x) const {
 		if (x > r[$-1]) return 0;
@@ -133,6 +120,73 @@ class TabulatedPotential : PotentialShape
 	double derivative(double x) const {
 		if (x > r[$-1] || x < r[0]) return 0;
 		return gsl_spline_eval_deriv(cast(gsl_spline*)(smooth_spline ? smooth_spline : spline), x, null);
+	}
+}
+
+/// read the first N columns of a file. Everything after # is ignored
+private double[][N] read_columns(size_t N)(string filename, string expected) {
+	import std.stdio, std.string, std.array, std.conv, std.algorithm;
+	double[][N] result;
+	int number = 0;
+	foreach(line; File(filename).byLine) {
+		++number;
+		auto columns = line.findSplit("#")[0].split;
+		if (columns.length == 0) continue;
+		try {
+			if (columns.length < N) throw new Exception("missing column");
+			foreach(i,ref values;result) values ~= columns[i].to!double;
+		}
+		catch (Exception) throw new Exception(format("%s line %s: expected %s", filename, number, expected));
+	}
+	return result;
+}
+
+/+ Radial shape of the nuclear excitation, used instead of the derivative of the optical potential. It is given by a table with the attraction 
+ + and the absorption for a deformation length of 1 fm [MeV/fm]. Positive numbers mean more attraction and more absorption where the surface 
+ + bulges out, as for the optical potential. It is constant below the first and zero above the last point.
+ +/
+class TransitionPotential
+{
+	import gsl_import;
+	private double[]    r;
+	private double[][2] F;
+	private gsl_spline*[2] splines; // continuous second derivative, this is better for solving the coupled equations
+
+	this(double[] r, double[] attraction, double[] absorption) {
+		import std.exception, std.algorithm, std.range;
+		enforce(r.length == attraction.length && r.length == absorption.length && r.length >= 3, "a transition potential needs at least 3 points");
+		enforce(r[0] >= 0, "radius in a transition potential has to be positive");
+		foreach(i;1..r.length) enforce(r[i] > r[i-1], "radius in a transition potential has to be increasing");
+		enforce(chain(r, attraction, absorption).all!(x => isFinite(x)), "numbers in a transition potential have to be finite");
+		this.r = r.dup;
+		F = [attraction.dup, absorption.dup];
+		foreach(i,ref spline;splines) {
+			spline = gsl_spline_alloc(gsl_interp_cspline, r.length);
+			gsl_spline_init(spline, this.r.ptr, F[i].ptr, r.length);
+		}
+	}
+	~this() { foreach(spline;splines) if (spline) gsl_spline_free(spline); }
+
+	/// read three columns: r [fm], attraction and absorption [MeV/fm]
+	static TransitionPotential read(string filename) {
+		auto columns = read_columns!3(filename, "three numbers: r, attraction, and absorption");
+		return new TransitionPotential(columns[0], columns[1], columns[2]);
+	}
+	/// takes the place of the derivatives [dV/dr,dW/dr] of the potential V-i*W
+	double[2] opCall(double x) const {
+		if (x > r[$-1]) return [0, 0];
+		x = fmax(x, r[0]);
+		return [gsl_spline_eval(cast(gsl_spline*)splines[0], x, null), -gsl_spline_eval(cast(gsl_spline*)splines[1], x, null)];
+	}
+	/// largest value at the end of the table, relative to the maximum. Should be small
+	double remainder() const {
+		double result = 0;
+		foreach(values;F) {
+			double largest = 0;
+			foreach(f;values) largest = fmax(largest, fabs(f));
+			if (largest > 0) result = fmax(result, fabs(values[$-1])/largest);
+		}
+		return result;
 	}
 }
 
@@ -285,6 +339,18 @@ unittest { // shapes
 	assertThrown(new WoodsSaxon(-50,9,0.7));
 	assertThrown(new TabulatedPotential([1,2,3],[-1,-1,-1]));
 	assertThrown((new OpticalPotential).add_absorption("ws:50:9"));
+}
+unittest { // transition potential
+	double[] r, V, W;
+	auto v = new WoodsSaxon(50,9,0.7), w = new WoodsSaxon(40,9.5,0.8);
+	foreach(i;0..201) { r ~= 0.1*i; V ~= -v.derivative(r[$-1]); W ~= -w.derivative(r[$-1]); }
+	auto F = new TransitionPotential(r, V, W);
+	auto U = LocalPotential([w], [v]);
+	foreach(x;[3.33,9.03,13.37]) foreach(i;0..2) assert(isClose(F(x)[i], U.derivative(x)[i], 1e-5));
+	assert(F(25) == [0,0] && F.remainder < 1e-4 && new TransitionPotential([1,2,3],[1,2,1],[0,0,0]).remainder == 0.5);
+	import std.exception;
+	assertThrown(new TransitionPotential([1,2,2],[1,2,1],[0,0,0]));
+	assertThrown(new TransitionPotential([1,2,3],[1,2,1],[0,0]));
 }
 unittest { // t-rho-rho on a straight line is the optical limit of the Glauber theory (Gaussian densities), in both frames
 	enum double E = 300, b = 6;

@@ -93,12 +93,28 @@ The deformation length of each transition follows from the electric matrix eleme
 <delta> = 4 pi <E lambda>/(3 Z R^(lambda-1)), R = 1.2 A^(1/3) fm. `--deformation-length from:to:multipolarity:value` replaces this value. It is a reduced matrix element in fm with 
 the same conventions as `--me`, i.e. the usual deformation length beta*R if the spin of the level "from" is 0. 
 
-The potential is expanded to first order of the deformation. 
+The potential is expanded to first order of the deformation: the radial shape of the nuclear excitation is the derivative of the optical potential, multiplied with the deformation length. 
+
+`--transition-potential FILE` uses another shape instead, for example a folded transition potential, or the one of a halo neutron. The file has three columns:
+
+	r [fm]   attraction [MeV/fm]   absorption [MeV/fm]
+
+These are the values **for a deformation length of 1 fm**. Positive numbers mean more attraction and more absorption where the surface bulges out, as for `--real` and `--absorption`, so -dV/dr and -dW/dr of these two potentials give the same result as without this option. 
+The values are multiplied with the deformation length as above. If your table is already the complete transition potential in MeV, add `--deformation-length from:to:multipolarity:1`. This is also necessary for E1, where the deformation length is 0 by default. The interaction is 
+-(attraction + i absorption) \* deformation length \* Y\*(lambda,mu), without any other factor like sqrt(4 pi).
+
+	--transition-potential FILE                 for all transitions
+	--transition-potential 0:1:E3:FILE          only for this transition, can be used for each matrix element
+
+Both can be combined: a transition uses its own file, otherwise the one for all transitions, otherwise the derivative of the optical potential. The trajectories, the absorption, and the phase of the waves always 
+follow from `--absorption` and `--real`. The points are connected by a cubic spline, so they should describe a smooth curve (steps of 0.1 to 0.3 fm) until the values are negligible. Behind the last point the potential is 0.
 
 **Don't trust the nuclear excitation of 3- and higher states with a deformation length from the electric matrix element.** The derivative of the optical potential is a good approximation for 2+ states, but it
 overestimates the nuclear excitation more and more with increasing multipolarity (Beene, Horen, Satchler, Phys. Lett. B 344, 67 (1995)). For 17O on 208Pb, 120Sn, 90Zr and 60Ni at 84 MeV/u the measured 2+ states agree 
 with newco within 13% (90Zr: 25%), but the cross sections of the 3- states are only 0.3 to 0.9 times the calculated ones. Other programs with a deformed potential (FRESCO, ECIS) give the same. Use a value of `--deformation-length` that was 
-fitted to data of inelastic scattering for these states.
+fitted to data of inelastic scattering for these states, or a folded `--transition-potential`. A simple folding model for the same data (density of the target with a vibrating surface, 
+density of 17O, and an interaction between the nucleons fitted to the optical potential) describes 2+ and 3- states equally well, with measured/calculated = 0.95 and 0.97 on 208Pb. But on the lighter targets this ratio is between 0.7 and 1.8, for both, and for the 
+5- state of 208Pb it is 3.6. Other reasonable recipes for the folding change the 3- cross sections by 10% up to a factor of 2. So a folded potential without any fit to inelastic scattering isn't precise either.
 
 `--nuclear-force` (needs `--absorption` and `--real`, but not `--nuclear`): the attraction acts on the trajectories, too. Without this option it only changes the phase of the waves in 
 `--distribution`, which is the same in first order. With it, the angles of `--theta` and of the classical distribution contain the attraction. Several impact parameters can 
